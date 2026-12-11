@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -13,6 +13,7 @@ class TaskCreate(BaseModel):
     estimate_minutes: int | None = Field(default=None, gt=0, le=100_000)
     start_date: date | None = None
     due_date: date | None = None
+    scheduled_time: time | None = None
     priority: int = Field(default=3, ge=1, le=5)
     position: int = Field(default=0, ge=0)
 
