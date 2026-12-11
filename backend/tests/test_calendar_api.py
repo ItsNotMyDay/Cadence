@@ -91,7 +91,7 @@ async def test_calendar_personal_task_and_project_task_dates(client: AsyncClient
             "title": "Buy groceries",
             "description": "On the way home",
             "scheduled_date": "2026-12-14",
-            "estimate_minutes": 30,
+            "scheduled_time": "18:30",
         },
     )
     assert personal_response.status_code == 201
