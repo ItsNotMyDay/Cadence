@@ -36,6 +36,13 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="calendar"
+        options={{
+          title: "Календарь",
+          tabBarIcon: ({ focused }) => <TabGlyph glyph="▦" focused={focused} />,
+        }}
+      />
+      <Tabs.Screen
         name="projects"
         options={{
           title: "Проекты",

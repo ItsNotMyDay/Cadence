@@ -42,7 +42,7 @@ function ProjectCard({ project, onPress }: { project: Project; onPress: () => vo
         )}
         <View style={styles.projectFooter}>
           <Text style={styles.projectDate}>
-            {project.target_date ? "Срок: " + project.target_date : "Без срока"}
+            {project.start_date ? "С " + project.start_date + " · " : ""}{project.target_date ? "До " + project.target_date : "Без срока"}
           </Text>
           <Text style={styles.openArrow}>Открыть  →</Text>
         </View>
@@ -58,6 +58,7 @@ export default function ProjectsScreen() {
   const [modalVisible, setModalVisible] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [startDate, setStartDate] = useState("");
   const [targetDate, setTargetDate] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -88,6 +89,7 @@ export default function ProjectsScreen() {
         body: JSON.stringify({
           title: title.trim(),
           description: description.trim() || null,
+          start_date: startDate.trim() || null,
           target_date: targetDate.trim() || null,
         }),
       });
@@ -95,6 +97,7 @@ export default function ProjectsScreen() {
       setModalVisible(false);
       setTitle("");
       setDescription("");
+      setStartDate("");
       setTargetDate("");
       router.push({ pathname: "/projects/[projectId]", params: { projectId: project.id } });
     } catch (reason) {
@@ -188,7 +191,15 @@ export default function ProjectsScreen() {
               maxLength={10000}
             />
             <TextField
-              label="Срок (необязательно)"
+              label="Дата начала (необязательно)"
+              value={startDate}
+              onChangeText={setStartDate}
+              placeholder="ГГГГ-ММ-ДД"
+              autoCapitalize="none"
+              hint="Например: 2026-12-14"
+            />
+            <TextField
+              label="Дата окончания (необязательно)"
               value={targetDate}
               onChangeText={setTargetDate}
               placeholder="ГГГГ-ММ-ДД"

@@ -19,6 +19,7 @@ export interface Project {
   id: string;
   title: string;
   description: string | null;
+  start_date: string | null;
   target_date: string | null;
   status: ProjectStatus;
   created_at: string;
@@ -34,6 +35,7 @@ export interface Task {
   title: string;
   description: string | null;
   estimate_minutes: number | null;
+  start_date: string | null;
   due_date: string | null;
   priority: number;
   position: number;
@@ -59,6 +61,7 @@ export interface PlanningDay {
   date: string;
   capacity_minutes: number;
   buffer_minutes: number;
+  reserved_minutes: number;
   planned_minutes: number;
   free_minutes: number;
   items: PlannedTask[];
@@ -79,6 +82,44 @@ export interface PlanningPeriod {
     estimate_was_assumed: boolean;
   }>;
   buffer_percent?: number;
+}
+
+export interface CalendarItem {
+  id: string;
+  kind: "project_task" | "personal_task";
+  task_id: string | null;
+  title: string;
+  subtitle: string;
+  planned_minutes: number;
+  status: string;
+  due_date: string | null;
+}
+
+export interface CalendarDay {
+  date: string;
+  capacity_minutes: number;
+  buffer_minutes: number;
+  planned_minutes: number;
+  free_minutes: number;
+  overload_minutes: number;
+  items: CalendarItem[];
+}
+
+export interface CalendarPeriod {
+  start_date: string;
+  end_date: string;
+  days: CalendarDay[];
+}
+
+export interface CalendarTask {
+  id: string;
+  title: string;
+  description: string | null;
+  scheduled_date: string;
+  estimate_minutes: number;
+  status: "todo" | "done" | "skipped";
+  created_at: string;
+  updated_at: string;
 }
 
 export interface DecompositionTask {
