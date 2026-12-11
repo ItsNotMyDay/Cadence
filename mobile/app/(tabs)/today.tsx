@@ -5,7 +5,7 @@ import { Button, Card, EmptyState, LoadingState, Page, PageTitle } from "@/compo
 import { apiRequest } from "@/services/api/client";
 import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
-import type { PlanningDay, PlanningPeriod } from "@/types/api";
+import type { CalendarDay, CalendarPeriod } from "@/types/api";
 
 function formatDate(value: string): string {
   const parts = value.split("-").map(Number);
@@ -25,7 +25,7 @@ function greeting(): string {
 }
 
 export default function TodayScreen() {
-  const [day, setDay] = useState<PlanningDay | null>(null);
+  const [day, setDay] = useState<CalendarDay | null>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -34,7 +34,7 @@ export default function TodayScreen() {
   async function loadPlan() {
     try {
       setError("");
-      const period = await apiRequest<PlanningPeriod>("/planning?days=1");
+      const period = await apiRequest<CalendarPeriod>("/calendar?days=1");
       setDay(period.days[0] ?? null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось загрузить план.");
@@ -52,11 +52,11 @@ export default function TodayScreen() {
     setGenerating(true);
     setError("");
     try {
-      const period = await apiRequest<PlanningPeriod>("/planning/generate", {
+      await apiRequest("/planning/generate", {
         method: "POST",
         body: JSON.stringify({ days: 7, buffer_percent: 20 }),
       });
-      setDay(period.days[0] ?? null);
+      await loadPlan();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось составить план.");
     } finally {
@@ -140,13 +140,13 @@ export default function TodayScreen() {
             </View>
 
             {day.items.length > 0 ? day.items.map((item, index) => (
-              <Card key={item.task_id + "-" + index} style={styles.taskCard}>
+              <Card key={item.id} style={styles.taskCard}>
                 <View style={styles.taskBullet}>
                   <Text style={styles.taskBulletText}>{String(index + 1).padStart(2, "0")}</Text>
                 </View>
                 <View style={styles.taskBody}>
-                  <Text style={styles.taskTitle}>{item.task_title}</Text>
-                  <Text style={styles.taskProject}>{item.project_title}</Text>
+                  <Text style={styles.taskTitle}>{item.title}</Text>
+                  <Text style={styles.taskProject}>{item.subtitle}</Text>
                 </View>
                 <Text style={styles.taskMinutes}>{item.planned_minutes} мин</Text>
               </Card>
