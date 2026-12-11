@@ -40,6 +40,7 @@ async def create_project(
         user_id=current_user.id,
         title=title,
         description=payload.description,
+        start_date=payload.start_date,
         target_date=payload.target_date,
     )
     db.add(project)
@@ -78,6 +79,14 @@ async def update_project(
     changes = payload.model_dump(exclude_unset=True)
     if any(changes.get(field) is None for field in ("title", "status") if field in changes):
         raise HTTPException(status_code=422, detail="Title and status cannot be null")
+
+    next_start = changes.get("start_date", project.start_date)
+    next_end = changes.get("target_date", project.target_date)
+    if next_start and next_end and next_end < next_start:
+        raise HTTPException(
+            status_code=422,
+            detail="Project end date cannot be earlier than start date",
+        )
 
     for field, value in changes.items():
         if field == "title":

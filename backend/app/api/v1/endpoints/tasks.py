@@ -77,6 +77,7 @@ async def create_task(
         title=title,
         description=payload.description,
         estimate_minutes=payload.estimate_minutes,
+        start_date=payload.start_date,
         due_date=payload.due_date,
         priority=payload.priority,
         position=payload.position,
@@ -104,6 +105,14 @@ async def update_task(
     for field in ("title", "priority", "position", "status"):
         if field in changes and changes[field] is None:
             raise HTTPException(status_code=422, detail=f"{field} cannot be null")
+
+    next_start = changes.get("start_date", task.start_date)
+    next_end = changes.get("due_date", task.due_date)
+    if next_start and next_end and next_end < next_start:
+        raise HTTPException(
+            status_code=422,
+            detail="Task end date cannot be earlier than start date",
+        )
 
     for field, value in changes.items():
         if field == "title":
