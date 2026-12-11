@@ -68,7 +68,20 @@ The endpoint GET /api/v1/system/llm reports whether Strata is reachable and whic
 5. The client polls GET /api/v1/ai/jobs/{job_id}. The user can cancel an active job with POST /api/v1/ai/jobs/{job_id}/cancel.
 6. Only after user confirmation does POST /api/v1/ai/jobs/{job_id}/apply add the proposed task tree and its dependencies to the project.
 
-The task tree is applied in one database transaction and the same draft cannot be applied twice. Daily calendar distribution is a later stage; this stage only creates the project task structure.
+The task tree is applied in one database transaction and the same draft cannot be applied twice.
+
+## Daily planning
+
+- POST /api/v1/planning/generate creates or regenerates a calendar period for the authenticated user. Request fields: start_date (defaults to the user's local date), days (1-60, default 14), optional daily_capacity_minutes, and buffer_percent (0-50, default 20).
+- GET /api/v1/planning reads a previously generated period. It accepts start_date and days.
+- The planner considers tasks from active projects, leaf tasks in a task hierarchy, task dependencies, task and project deadlines, priority, estimates, completed work, active plan items, the user's working days and daily capacity.
+- A task without an estimate is treated as a 30-minute task for this planning run and marked with estimate_was_assumed when it remains unscheduled. This does not write an estimate back to the task.
+- Long tasks can be split across days. A dependent task becomes available only after its prerequisites are completed in the generated schedule.
+- The configured buffer is reserved first. With 90 available minutes and a 20% buffer, the planner schedules at most 72 minutes.
+- Regeneration replaces only planned and skipped items inside the requested date range. Completed and in-progress items are kept as fixed commitments. Plans outside the requested period are not deleted.
+- Work already scheduled after the requested period is not duplicated inside the new period. Tasks blocked by a dependency or left beyond the available capacity are listed in the response.
+
+The scheduler is deterministic and does not call the LLM. AI is used to break down a project; calendar placement is handled by explicit rules so the same inputs produce the same plan.
 
 ## Worker reliability
 
@@ -91,9 +104,10 @@ The backend now includes:
 
 - SQLite connection setup with foreign keys, WAL mode and a busy timeout.
 - Alembic migrations.
-- Users, projects, hierarchical tasks, task dependencies, daily plans, AI jobs and refresh sessions.
+- Users, projects, hierarchical tasks, task dependencies, daily plans and refresh sessions.
 - Login, refresh-token rotation, logout and current-user endpoints.
 - User-scoped project and task endpoints.
 - A SQLite-backed queue and separate AI Worker.
 - OpenAI-compatible Strata integration with JSON Schema output and Pydantic validation.
 - User-confirmed task-tree application.
+- Deterministic daily planning with dependency and capacity constraints.

@@ -77,6 +77,7 @@ async def create_task(
         title=title,
         description=payload.description,
         estimate_minutes=payload.estimate_minutes,
+        due_date=payload.due_date,
         priority=payload.priority,
         position=payload.position,
     )

@@ -23,6 +23,10 @@ class DailyPlan(TimestampMixin, Base):
         UniqueConstraint("user_id", "id", name="uq_daily_plans_user_id_id"),
         UniqueConstraint("user_id", "plan_date", name="uq_daily_plans_user_date"),
         CheckConstraint("capacity_minutes >= 0", name="ck_daily_plan_capacity"),
+        CheckConstraint(
+            "buffer_minutes >= 0 AND buffer_minutes <= capacity_minutes",
+            name="ck_daily_plan_buffer",
+        ),
         Index("ix_daily_plans_user_date", "user_id", "plan_date"),
     )
 
@@ -32,6 +36,7 @@ class DailyPlan(TimestampMixin, Base):
     )
     plan_date: Mapped[date] = mapped_column(Date, nullable=False)
     capacity_minutes: Mapped[int] = mapped_column(Integer, default=90, nullable=False)
+    buffer_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     note: Mapped[str | None] = mapped_column(Text)
 
 
