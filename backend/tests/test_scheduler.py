@@ -10,6 +10,7 @@ def _task(
     priority: int = 3,
     status: str = "todo",
     due_date: date | None = None,
+    start_date: date | None = None,
 ) -> ScheduleTask:
     return ScheduleTask(
         id=task_id,
@@ -21,6 +22,7 @@ def _task(
         status=status,
         due_date=due_date,
         project_target_date=None,
+        start_date=start_date,
     )
 
 
@@ -102,3 +104,43 @@ def test_scheduler_reports_missing_estimates_and_dependency_blockers():
     assert blocked["blocked"].reason == "dependency_blocked"
     assert blocked["blocked"].blocked_by == ("not-finished",)
     assert blocked["missing-estimate"].estimate_was_assumed is True
+
+
+
+def test_scheduler_respects_task_start_date_and_personal_calendar_reservations():
+    monday = date(2026, 12, 14)
+    tuesday = date(2026, 12, 15)
+    result = generate_schedule(
+        tasks=[
+            _task("starts-tuesday", estimate=40, start_date=tuesday),
+            _task("available-monday", estimate=40),
+        ],
+        prerequisites={},
+        start_date=monday,
+        days=2,
+        working_days=["mon", "tue"],
+        capacities_by_date={monday: 100, tuesday: 100},
+        reserved_minutes_by_date={monday: 30},
+        buffer_percent=20,
+    )
+
+    assert result.days[0].reserved_minutes == 30
+    assert result.days[0].planned_minutes == 40
+    assert result.days[0].free_minutes == 10
+    assert [item.task_id for item in result.days[1].items] == ["starts-tuesday"]
+
+
+def test_scheduler_reports_task_that_has_not_reached_its_start_date():
+    monday = date(2026, 12, 14)
+    result = generate_schedule(
+        tasks=[_task("future", estimate=30, start_date=date(2026, 12, 15))],
+        prerequisites={},
+        start_date=monday,
+        days=1,
+        working_days=["mon"],
+        capacities_by_date={monday: 100},
+        buffer_percent=20,
+    )
+
+    assert result.days[0].items == []
+    assert result.unscheduled_tasks[0].reason == "not_started"
