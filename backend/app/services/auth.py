@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -8,7 +8,7 @@ from app.models.user import AuthSession, User
 
 
 def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def issue_token_pair(db: AsyncSession, user: User) -> dict[str, object]:
@@ -16,7 +16,7 @@ async def issue_token_pair(db: AsyncSession, user: User) -> dict[str, object]:
     session = AuthSession(
         user_id=user.id,
         token_hash=hash_refresh_token(refresh_token),
-        expires_at=utc_now() + timedelta(days=settings.refresh_token_expire_days),
+        expires_at=utc_now() + __import__("datetime").timedelta(days=settings.refresh_token_expire_days),
     )
     db.add(session)
     await db.commit()
