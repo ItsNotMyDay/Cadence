@@ -27,5 +27,7 @@ jobs:
         run: uv sync --group dev
       - name: Lint
         run: uv run ruff check .
+      - name: Verify database migrations
+        run: uv run alembic upgrade head
       - name: Test
         run: uv run pytest -q
