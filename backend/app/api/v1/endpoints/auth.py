@@ -92,6 +92,7 @@ async def refresh_tokens(
             AuthSession.expires_at > now,
         )
         .values(revoked_at=now)
+        .execution_options(synchronize_session=False)
     )
     if result.rowcount != 1:
         await db.rollback()
