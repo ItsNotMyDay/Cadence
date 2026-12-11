@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -19,6 +20,14 @@ import type {
   Task,
   TaskStatus,
 } from "@/types/api";
+
+function validateDateRange(start: string, end: string, label: string): string | null {
+  const pattern = /^\d{4}-\d{2}-\d{2}$/;
+  if (start && !pattern.test(start)) return label + ": дата начала должна быть в формате ГГГГ-ММ-ДД.";
+  if (end && !pattern.test(end)) return label + ": дата окончания должна быть в формате ГГГГ-ММ-ДД.";
+  if (start && end && end < start) return label + ": дата окончания не может быть раньше даты начала.";
+  return null;
+}
 
 function formatEstimate(minutes: number | null): string {
   if (!minutes) return "Время не указано";
@@ -54,10 +63,12 @@ function TaskRow({
   task,
   depth,
   onToggle,
+  onEditDates,
 }: {
   task: Task;
   depth: number;
   onToggle: () => void;
+  onEditDates: () => void;
 }) {
   const done = task.status === "done";
   return (
@@ -75,8 +86,13 @@ function TaskRow({
         <Text style={styles.taskMeta}>
           {formatEstimate(task.estimate_minutes)}
           {task.priority >= 4 ? " · важная" : ""}
+          {task.start_date ? " · с " + task.start_date : ""}
+          {task.due_date ? " · до " + task.due_date : ""}
         </Text>
       </View>
+      <Pressable onPress={onEditDates} style={styles.taskDateButton}>
+        <Text style={styles.taskDateButtonText}>Даты</Text>
+      </Pressable>
       <Text style={[styles.taskState, done ? styles.taskStateDone : null]}>
         {done ? "Готово" : task.status === "in_progress" ? "В работе" : "К выполнению"}
       </Text>
@@ -94,6 +110,15 @@ export default function ProjectDetailScreen() {
   const [error, setError] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
   const [taskEstimate, setTaskEstimate] = useState("");
+  const [taskStartDate, setTaskStartDate] = useState("");
+  const [taskDueDate, setTaskDueDate] = useState("");
+  const [projectStartDate, setProjectStartDate] = useState("");
+  const [projectEndDate, setProjectEndDate] = useState("");
+  const [savingProjectDates, setSavingProjectDates] = useState(false);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [editingTaskStartDate, setEditingTaskStartDate] = useState("");
+  const [editingTaskDueDate, setEditingTaskDueDate] = useState("");
+  const [savingTaskDates, setSavingTaskDates] = useState(false);
   const [creatingTask, setCreatingTask] = useState(false);
   const [aiContext, setAiContext] = useState("");
   const [aiJob, setAiJob] = useState<AIJob | null>(null);
@@ -110,6 +135,8 @@ export default function ProjectDetailScreen() {
         apiRequest<Task[]>("/projects/" + projectId + "/tasks"),
       ]);
       setProject(projectData);
+      setProjectStartDate(projectData.start_date ?? "");
+      setProjectEndDate(projectData.target_date ?? "");
       setTasks(taskData);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось загрузить проект.");
@@ -163,8 +190,70 @@ export default function ProjectDetailScreen() {
     return depths;
   }, [tasks]);
 
+  async function saveProjectDates() {
+    if (!projectId) return;
+    const issue = validateDateRange(projectStartDate.trim(), projectEndDate.trim(), "Проект");
+    if (issue) {
+      setError(issue);
+      return;
+    }
+    setSavingProjectDates(true);
+    setError("");
+    try {
+      const updated = await apiRequest<Project>("/projects/" + projectId, {
+        method: "PATCH",
+        body: JSON.stringify({
+          start_date: projectStartDate.trim() || null,
+          target_date: projectEndDate.trim() || null,
+        }),
+      });
+      setProject(updated);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Не удалось сохранить даты проекта.");
+    } finally {
+      setSavingProjectDates(false);
+    }
+  }
+
+  function openTaskDates(task: Task) {
+    setEditingTask(task);
+    setEditingTaskStartDate(task.start_date ?? "");
+    setEditingTaskDueDate(task.due_date ?? "");
+  }
+
+  async function saveTaskDates() {
+    if (!editingTask) return;
+    const issue = validateDateRange(editingTaskStartDate.trim(), editingTaskDueDate.trim(), "Задача");
+    if (issue) {
+      setError(issue);
+      return;
+    }
+    setSavingTaskDates(true);
+    setError("");
+    try {
+      const updated = await apiRequest<Task>("/tasks/" + editingTask.id, {
+        method: "PATCH",
+        body: JSON.stringify({
+          start_date: editingTaskStartDate.trim() || null,
+          due_date: editingTaskDueDate.trim() || null,
+        }),
+      });
+      setTasks((current) => current.map((task) => task.id === updated.id ? updated : task));
+      setEditingTask(null);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Не удалось сохранить даты задачи.");
+    } finally {
+      setSavingTaskDates(false);
+    }
+  }
+
   async function addTask() {
     if (!projectId || !taskTitle.trim()) return;
+    const dateIssue = validateDateRange(taskStartDate.trim(), taskDueDate.trim(), "Задача");
+    if (dateIssue) {
+      setError(dateIssue);
+      return;
+    }
     setCreatingTask(true);
     setError("");
     try {
@@ -178,11 +267,15 @@ export default function ProjectDetailScreen() {
         body: JSON.stringify({
           title: taskTitle.trim(),
           estimate_minutes: estimate,
+          start_date: taskStartDate.trim() || null,
+          due_date: taskDueDate.trim() || null,
         }),
       });
       setTasks((current) => [...current, created]);
       setTaskTitle("");
       setTaskEstimate("");
+      setTaskStartDate("");
+      setTaskDueDate("");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось добавить задачу.");
     } finally {
@@ -278,6 +371,28 @@ export default function ProjectDetailScreen() {
 
       <PageTitle eyebrow="ПРОЕКТ" title={project.title} subtitle={project.description || "Здесь будут собраны шаги к вашей цели."} />
 
+      <Card style={styles.dateCard}>
+        <Text style={styles.dateCardTitle}>Сроки проекта</Text>
+        <TextField
+          label="Дата начала"
+          value={projectStartDate}
+          onChangeText={setProjectStartDate}
+          placeholder="ГГГГ-ММ-ДД"
+          autoCapitalize="none"
+          hint="Оставьте пустым, если проект уже можно начинать."
+        />
+        <TextField
+          label="Дата окончания"
+          value={projectEndDate}
+          onChangeText={setProjectEndDate}
+          placeholder="ГГГГ-ММ-ДД"
+          autoCapitalize="none"
+        />
+        <Button onPress={saveProjectDates} loading={savingProjectDates} variant="secondary">
+          Сохранить даты проекта
+        </Button>
+      </Card>
+
       <Card style={styles.progressCard}>
         <View style={styles.progressHeader}>
           <Text style={styles.progressLabel}>ПРОГРЕСС</Text>
@@ -318,6 +433,7 @@ export default function ProjectDetailScreen() {
                   task={task}
                   depth={taskDepth.get(task.id) ?? 0}
                   onToggle={() => toggleTask(task)}
+                  onEditDates={() => openTaskDates(task)}
                 />
               </View>
             ))
@@ -332,6 +448,26 @@ export default function ProjectDetailScreen() {
             returnKeyType="done"
             onSubmitEditing={addTask}
           />
+          <View style={styles.dateInputRow}>
+            <View style={styles.dateInput}>
+              <TextField
+                label="Начать с"
+                value={taskStartDate}
+                onChangeText={setTaskStartDate}
+                placeholder="ГГГГ-ММ-ДД"
+                autoCapitalize="none"
+              />
+            </View>
+            <View style={styles.dateInput}>
+              <TextField
+                label="Закончить до"
+                value={taskDueDate}
+                onChangeText={setTaskDueDate}
+                placeholder="ГГГГ-ММ-ДД"
+                autoCapitalize="none"
+              />
+            </View>
+          </View>
           <View style={styles.estimateRow}>
             <View style={styles.estimateInput}>
               <TextField
@@ -348,6 +484,36 @@ export default function ProjectDetailScreen() {
           </View>
         </View>
       </Card>
+
+      <Modal
+        visible={Boolean(editingTask)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setEditingTask(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Сроки задачи</Text>
+            <Text style={styles.modalSubtitle}>{editingTask?.title}</Text>
+            <TextField
+              label="Дата начала"
+              value={editingTaskStartDate}
+              onChangeText={setEditingTaskStartDate}
+              placeholder="ГГГГ-ММ-ДД"
+              autoCapitalize="none"
+            />
+            <TextField
+              label="Дата окончания"
+              value={editingTaskDueDate}
+              onChangeText={setEditingTaskDueDate}
+              placeholder="ГГГГ-ММ-ДД"
+              autoCapitalize="none"
+            />
+            <Button onPress={saveTaskDates} loading={savingTaskDates}>Сохранить</Button>
+            <Button variant="ghost" onPress={() => setEditingTask(null)}>Отмена</Button>
+          </View>
+        </View>
+      </Modal>
 
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
@@ -432,6 +598,19 @@ const styles = StyleSheet.create({
   back: { alignSelf: "flex-start", paddingVertical: 2 },
   backText: { color: colors.primary, fontSize: 13, fontWeight: "700" },
   progressCard: { gap: 12 },
+  dateCard: { gap: 12 },
+  dateCardTitle: { color: colors.ink, fontSize: 15, fontWeight: "700" },
+  dateInputRow: { flexDirection: "row", gap: spacing.sm },
+  dateInput: { flex: 1 },
+  taskDateButton: { paddingHorizontal: 5, paddingVertical: 6 },
+  taskDateButtonText: { color: colors.primary, fontSize: 10, fontWeight: "700" },
+  modalBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(22, 32, 27, 0.35)" },
+  modalCard: {
+    backgroundColor: colors.background, borderTopLeftRadius: 26, borderTopRightRadius: 26,
+    padding: 22, paddingBottom: 34, gap: spacing.md,
+  },
+  modalTitle: { color: colors.ink, fontSize: 21, fontWeight: "700" },
+  modalSubtitle: { color: colors.muted, fontSize: 13, lineHeight: 18 },
   progressHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   progressLabel: { color: colors.muted, fontSize: 10, fontWeight: "700", letterSpacing: 1.1 },
   progressValue: { color: colors.primary, fontSize: 13, fontWeight: "700" },
