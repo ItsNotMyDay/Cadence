@@ -7,6 +7,8 @@ import type { TokenResponse } from "@/types/api";
 const API_URL_KEY = "cadence.api-url";
 const ENV_API_URL = process.env.EXPO_PUBLIC_API_URL?.trim();
 
+const API_REQUEST_TIMEOUT_MS = 15_000;
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -14,6 +16,38 @@ export class ApiError extends Error {
   ) {
     super(message);
     this.name = "ApiError";
+  }
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), API_REQUEST_TIMEOUT_MS);
+
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "name" in error &&
+      error.name === "AbortError"
+    ) {
+      throw new ApiError(
+        "Сервер не ответил за 15 секунд. Проверьте, что Cadence Backend запущен и адрес сервера указан верно.",
+        0,
+      );
+    }
+
+    if (error instanceof ApiError) {
+      throw error;
+    }
+
+    throw new ApiError(
+      "Не удалось подключиться к Cadence Backend. Проверьте, что API запущен. Для Android-эмулятора адрес обычно http://10.0.2.2:8000/api/v1.",
+      0,
+    );
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -78,7 +112,7 @@ async function refreshAccessToken(): Promise<boolean> {
 
   try {
     const baseUrl = await getApiBaseUrl();
-    const response = await fetch(baseUrl + "/auth/refresh", {
+    const response = await fetchWithTimeout(baseUrl + "/auth/refresh", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ refresh_token: refreshToken }),
@@ -148,7 +182,7 @@ export async function apiRequest<T>(
   }
 
   const send = (token: string | null) =>
-    fetch(baseUrl + path, {
+    fetchWithTimeout(baseUrl + path, {
       ...requestOptions,
       headers: {
         Accept: "application/json",
