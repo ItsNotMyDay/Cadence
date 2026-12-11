@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     strata_model: str = "strata"
     strata_timeout_seconds: float = 180.0
 
+    ai_worker_poll_interval_seconds: float = 2.0
+    ai_worker_lease_seconds: int = 180
+    ai_worker_heartbeat_seconds: int = 30
+    ai_worker_retry_base_seconds: int = 10
+    ai_worker_retry_max_seconds: int = 180
+
     cors_origins_raw: str = Field(default="", validation_alias="CORS_ORIGINS")
     log_level: str = "INFO"
 
@@ -59,6 +65,16 @@ class Settings(BaseSettings):
             raise ValueError("ACCESS_TOKEN_EXPIRE_MINUTES must be positive")
         if self.refresh_token_expire_days < 1:
             raise ValueError("REFRESH_TOKEN_EXPIRE_DAYS must be positive")
+        if self.ai_worker_poll_interval_seconds <= 0:
+            raise ValueError("AI_WORKER_POLL_INTERVAL_SECONDS must be positive")
+        if self.ai_worker_lease_seconds < 30:
+            raise ValueError("AI_WORKER_LEASE_SECONDS must be at least 30")
+        if not 5 <= self.ai_worker_heartbeat_seconds < self.ai_worker_lease_seconds:
+            raise ValueError("AI_WORKER_HEARTBEAT_SECONDS must be below the lease duration")
+        if self.ai_worker_retry_base_seconds < 1:
+            raise ValueError("AI_WORKER_RETRY_BASE_SECONDS must be positive")
+        if self.ai_worker_retry_max_seconds < self.ai_worker_retry_base_seconds:
+            raise ValueError("AI_WORKER_RETRY_MAX_SECONDS must be >= retry base")
         return self
 
     @property

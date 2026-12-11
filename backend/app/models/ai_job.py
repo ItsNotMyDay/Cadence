@@ -32,7 +32,7 @@ class AIJob(Base):
         ),
         CheckConstraint("attempt_count >= 0", name="ck_ai_jobs_attempt_count"),
         CheckConstraint("max_attempts > 0", name="ck_ai_jobs_max_attempts"),
-        Index("ix_ai_jobs_queue", "status", "created_at"),
+        Index("ix_ai_jobs_queue", "status", "available_at", "created_at"),
         Index("ix_ai_jobs_user_created", "user_id", "created_at"),
         Index("ix_ai_jobs_lease", "status", "lease_expires_at"),
     )
@@ -51,7 +51,11 @@ class AIJob(Base):
     attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     max_attempts: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
     locked_by: Mapped[str | None] = mapped_column(String(100))
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -10,7 +10,7 @@ from app.main import create_app
 
 
 @pytest_asyncio.fixture
-async def db_session():
+async def test_session_factory():
     test_engine = create_async_engine(
         "sqlite+aiosqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -26,14 +26,15 @@ async def db_session():
     async with test_engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
 
-    test_session_factory = async_sessionmaker(
-        test_engine,
-        expire_on_commit=False,
-    )
+    factory = async_sessionmaker(test_engine, expire_on_commit=False)
+    yield factory
+    await test_engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def db_session(test_session_factory):
     async with test_session_factory() as session:
         yield session
-
-    await test_engine.dispose()
 
 
 @pytest_asyncio.fixture
