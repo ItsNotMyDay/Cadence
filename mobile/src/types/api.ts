@@ -37,6 +37,7 @@ export interface Task {
   estimate_minutes: number | null;
   start_date: string | null;
   due_date: string | null;
+  scheduled_time: string | null;
   priority: number;
   position: number;
   status: TaskStatus;
@@ -93,6 +94,7 @@ export interface CalendarItem {
   planned_minutes: number;
   status: string;
   due_date: string | null;
+  scheduled_time: string | null;
 }
 
 export interface CalendarDay {
@@ -116,7 +118,8 @@ export interface CalendarTask {
   title: string;
   description: string | null;
   scheduled_date: string;
-  estimate_minutes: number;
+  estimate_minutes: number | null;
+  scheduled_time: string | null;
   status: "todo" | "done" | "skipped";
   created_at: string;
   updated_at: string;

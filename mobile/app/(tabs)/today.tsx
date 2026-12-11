@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { Button, Card, EmptyState, LoadingState, Page, PageTitle } from "@/components/ui";
 import { apiRequest } from "@/services/api/client";
 import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
-import type { CalendarDay, CalendarPeriod } from "@/types/api";
+import type { CalendarDay, CalendarItem, CalendarPeriod } from "@/types/api";
 
 function formatDate(value: string): string {
   const parts = value.split("-").map(Number);
@@ -61,6 +61,22 @@ export default function TodayScreen() {
       setError(reason instanceof Error ? reason.message : "Не удалось составить план.");
     } finally {
       setGenerating(false);
+    }
+  }
+
+
+  async function toggleItem(item: CalendarItem) {
+    try {
+      setError("");
+      const nextStatus = item.status === "done" ? "todo" : "done";
+      if (item.kind === "personal_task") {
+        await apiRequest("/calendar/tasks/" + item.id, { method: "PATCH", body: JSON.stringify({ status: nextStatus }) });
+      } else if (item.task_id) {
+        await apiRequest("/tasks/" + item.task_id, { method: "PATCH", body: JSON.stringify({ status: nextStatus }) });
+      }
+      await loadPlan();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Не удалось обновить задачу.");
     }
   }
 
@@ -139,18 +155,27 @@ export default function TodayScreen() {
               <Text style={styles.sectionMeta}>{day.free_minutes} мин свободно</Text>
             </View>
 
-            {day.items.length > 0 ? day.items.map((item, index) => (
-              <Card key={item.id} style={styles.taskCard}>
-                <View style={styles.taskBullet}>
-                  <Text style={styles.taskBulletText}>{String(index + 1).padStart(2, "0")}</Text>
-                </View>
-                <View style={styles.taskBody}>
-                  <Text style={styles.taskTitle}>{item.title}</Text>
-                  <Text style={styles.taskProject}>{item.subtitle}</Text>
-                </View>
-                <Text style={styles.taskMinutes}>{item.planned_minutes} мин</Text>
-              </Card>
-            )) : (
+            {day.items.length > 0 ? day.items.slice().sort((a, b) => Number(a.status === "done") - Number(b.status === "done")).map((item) => {
+              const done = item.status === "done";
+              return (
+                <Card key={item.id} style={[styles.taskCard, done ? styles.taskCardDone : null]}>
+                  <Pressable
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: done }}
+                    onPress={() => toggleItem(item)}
+                    style={[styles.taskCheck, done ? styles.taskCheckDone : null]}
+                  >
+                    {done ? <Text style={styles.taskCheckmark}>✓</Text> : null}
+                  </Pressable>
+                  <View style={styles.taskBody}>
+                    <Text style={[styles.taskTitle, done ? styles.taskTitleDone : null]}>{item.title}</Text>
+                    <Text style={styles.taskProject}>{item.subtitle}</Text>
+                    {item.scheduled_time ? <Text style={styles.taskTime}>В {item.scheduled_time.slice(0, 5)}</Text> : null}
+                  </View>
+                  {item.planned_minutes > 0 ? <Text style={styles.taskMinutes}>{item.planned_minutes} мин</Text> : null}
+                </Card>
+              );
+            }) : (
               <EmptyState
                 title="На сегодня всё спокойно"
                 description="В плане пока нет задач. Можно заняться чем-то важным без спешки или отдохнуть."
@@ -214,6 +239,10 @@ const styles = StyleSheet.create({
   sectionTitle: { color: colors.ink, fontSize: 19, fontWeight: "700" },
   sectionMeta: { color: colors.muted, fontSize: 12 },
   taskCard: { flexDirection: "row", alignItems: "center", padding: 14, gap: 12 },
+  taskCardDone: { opacity: 0.52 },
+  taskCheck: { width: 25, height: 25, borderRadius: 8, borderWidth: 1.5, borderColor: "#C9CEC8", alignItems: "center", justifyContent: "center" },
+  taskCheckDone: { backgroundColor: colors.primary, borderColor: colors.primary },
+  taskCheckmark: { color: colors.white, fontSize: 14, fontWeight: "700" },
   taskBullet: {
     width: 35, height: 35, borderRadius: 12, backgroundColor: colors.surfaceMuted,
     alignItems: "center", justifyContent: "center",
@@ -221,6 +250,8 @@ const styles = StyleSheet.create({
   taskBulletText: { color: colors.primary, fontSize: 11, fontWeight: "700" },
   taskBody: { flex: 1, gap: 3 },
   taskTitle: { color: colors.ink, fontSize: 14, fontWeight: "700" },
+  taskTitleDone: { color: colors.muted, textDecorationLine: "line-through" },
+  taskTime: { color: colors.primary, fontSize: 10, fontWeight: "600" },
   taskProject: { color: colors.muted, fontSize: 11 },
   taskMinutes: { color: colors.primary, fontSize: 12, fontWeight: "700" },
   emptyCard: { paddingVertical: 8 },

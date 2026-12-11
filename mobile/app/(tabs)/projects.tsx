@@ -11,6 +11,7 @@ import {
 import { router } from "expo-router";
 
 import { Button, Card, EmptyState, LoadingState, Page, PageTitle, TextField } from "@/components/ui";
+import { DatePickerField } from "@/components/DatePickerField";
 import { apiRequest } from "@/services/api/client";
 import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
@@ -190,22 +191,8 @@ export default function ProjectsScreen() {
               multiline
               maxLength={10000}
             />
-            <TextField
-              label="Дата начала (необязательно)"
-              value={startDate}
-              onChangeText={setStartDate}
-              placeholder="ГГГГ-ММ-ДД"
-              autoCapitalize="none"
-              hint="Например: 2026-12-14"
-            />
-            <TextField
-              label="Дата окончания (необязательно)"
-              value={targetDate}
-              onChangeText={setTargetDate}
-              placeholder="ГГГГ-ММ-ДД"
-              autoCapitalize="none"
-              hint="Например: 2027-03-01"
-            />
+            <DatePickerField label="Дата начала (необязательно)" value={startDate} onChange={setStartDate} hint="Оставьте пустым, если проект уже начался." />
+            <DatePickerField label="Дата окончания (необязательно)" value={targetDate} onChange={setTargetDate} />
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <Button onPress={createProject} loading={saving} disabled={!title.trim()}>
               Создать проект

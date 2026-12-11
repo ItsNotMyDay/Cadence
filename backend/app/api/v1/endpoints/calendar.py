@@ -90,6 +90,7 @@ async def read_calendar(
                 planned_minutes=item.planned_minutes,
                 status=task_status,
                 due_date=task.due_date or project.target_date,
+                scheduled_time=task.scheduled_time,
             )
         )
 
@@ -110,9 +111,10 @@ async def read_calendar(
                 task_id=None,
                 title=task.title,
                 subtitle="Личная задача",
-                planned_minutes=task.estimate_minutes,
+                planned_minutes=task.estimate_minutes or 0,
                 status=task.status,
                 due_date=None,
+                scheduled_time=task.scheduled_time,
             )
         )
 
@@ -172,6 +174,7 @@ async def create_calendar_task(
         description=payload.description,
         scheduled_date=payload.scheduled_date,
         estimate_minutes=payload.estimate_minutes,
+        scheduled_time=payload.scheduled_time,
     )
     db.add(task)
     await db.commit()
@@ -196,7 +199,7 @@ async def update_calendar_task(
         raise HTTPException(status_code=404, detail="Calendar task not found")
 
     changes = payload.model_dump(exclude_unset=True)
-    for field in ("title", "scheduled_date", "estimate_minutes", "status"):
+    for field in ("title", "scheduled_date", "status"):
         if field in changes and changes[field] is None:
             raise HTTPException(status_code=422, detail=f"{field} cannot be null")
 

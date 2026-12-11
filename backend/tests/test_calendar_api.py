@@ -63,6 +63,15 @@ async def test_calendar_personal_task_and_project_task_dates(client: AsyncClient
     assert task_response.status_code == 200
     assert task_response.json()[0]["start_date"] == "2026-12-15"
     assert task_response.json()[0]["due_date"] == "2026-12-20"
+    assert task_response.json()[0]["scheduled_time"] is None
+
+    timed_task = await client.post(
+        f"/api/v1/projects/{project.id}/tasks",
+        headers=headers,
+        json={"title": "Call at a fixed time", "scheduled_time": "10:15"},
+    )
+    assert timed_task.status_code == 201
+    assert timed_task.json()["scheduled_time"] == "10:15:00"
 
     invalid_project = await client.post(
         "/api/v1/projects",
@@ -94,7 +103,7 @@ async def test_calendar_personal_task_and_project_task_dates(client: AsyncClient
     )
     assert calendar_response.status_code == 200
     monday = calendar_response.json()["days"][0]
-    assert monday["planned_minutes"] == 30
+    assert monday["planned_minutes"] == 0
     assert monday["items"][0]["kind"] == "personal_task"
     assert monday["items"][0]["title"] == "Buy groceries"
 

@@ -10,6 +10,7 @@ import {
 import { router, useLocalSearchParams } from "expo-router";
 
 import { Button, Card, Divider, EmptyState, LoadingState, Page, PageTitle, TextField } from "@/components/ui";
+import { DatePickerField } from "@/components/DatePickerField";
 import { apiRequest } from "@/services/api/client";
 import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
@@ -88,6 +89,7 @@ function TaskRow({
           {task.priority >= 4 ? " · важная" : ""}
           {task.start_date ? " · с " + task.start_date : ""}
           {task.due_date ? " · до " + task.due_date : ""}
+          {task.scheduled_time ? " · в " + task.scheduled_time.slice(0, 5) : ""}
         </Text>
       </View>
       <Pressable onPress={onEditDates} style={styles.taskDateButton}>
@@ -110,6 +112,7 @@ export default function ProjectDetailScreen() {
   const [error, setError] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
   const [taskEstimate, setTaskEstimate] = useState("");
+  const [taskTime, setTaskTime] = useState("");
   const [taskStartDate, setTaskStartDate] = useState("");
   const [taskDueDate, setTaskDueDate] = useState("");
   const [projectStartDate, setProjectStartDate] = useState("");
@@ -250,6 +253,10 @@ export default function ProjectDetailScreen() {
   async function addTask() {
     if (!projectId || !taskTitle.trim()) return;
     const dateIssue = validateDateRange(taskStartDate.trim(), taskDueDate.trim(), "Задача");
+    if (taskTime.trim() && !/^([01]\d|2[0-3]):[0-5]\d$/.test(taskTime.trim())) {
+      setError("Время должно быть в формате ЧЧ:ММ.");
+      return;
+    }
     if (dateIssue) {
       setError(dateIssue);
       return;
@@ -269,11 +276,13 @@ export default function ProjectDetailScreen() {
           estimate_minutes: estimate,
           start_date: taskStartDate.trim() || null,
           due_date: taskDueDate.trim() || null,
+          scheduled_time: taskTime.trim() || null,
         }),
       });
       setTasks((current) => [...current, created]);
       setTaskTitle("");
       setTaskEstimate("");
+      setTaskTime("");
       setTaskStartDate("");
       setTaskDueDate("");
     } catch (reason) {
@@ -373,21 +382,8 @@ export default function ProjectDetailScreen() {
 
       <Card style={styles.dateCard}>
         <Text style={styles.dateCardTitle}>Сроки проекта</Text>
-        <TextField
-          label="Дата начала"
-          value={projectStartDate}
-          onChangeText={setProjectStartDate}
-          placeholder="ГГГГ-ММ-ДД"
-          autoCapitalize="none"
-          hint="Оставьте пустым, если проект уже можно начинать."
-        />
-        <TextField
-          label="Дата окончания"
-          value={projectEndDate}
-          onChangeText={setProjectEndDate}
-          placeholder="ГГГГ-ММ-ДД"
-          autoCapitalize="none"
-        />
+        <DatePickerField label="Дата начала" value={projectStartDate} onChange={setProjectStartDate} hint="Оставьте пустым, если проект уже можно начинать." />
+        <DatePickerField label="Дата окончания" value={projectEndDate} onChange={setProjectEndDate} />
         <Button onPress={saveProjectDates} loading={savingProjectDates} variant="secondary">
           Сохранить даты проекта
         </Button>
@@ -450,24 +446,20 @@ export default function ProjectDetailScreen() {
           />
           <View style={styles.dateInputRow}>
             <View style={styles.dateInput}>
-              <TextField
-                label="Начать с"
-                value={taskStartDate}
-                onChangeText={setTaskStartDate}
-                placeholder="ГГГГ-ММ-ДД"
-                autoCapitalize="none"
-              />
+              <DatePickerField label="Начать с" value={taskStartDate} onChange={setTaskStartDate} />
             </View>
             <View style={styles.dateInput}>
-              <TextField
-                label="Закончить до"
-                value={taskDueDate}
-                onChangeText={setTaskDueDate}
-                placeholder="ГГГГ-ММ-ДД"
-                autoCapitalize="none"
-              />
+              <DatePickerField label="Закончить до" value={taskDueDate} onChange={setTaskDueDate} />
             </View>
           </View>
+          <TextField
+            label="Время выполнения (необязательно)"
+            value={taskTime}
+            onChangeText={setTaskTime}
+            placeholder="ЧЧ:ММ"
+            keyboardType="numbers-and-punctuation"
+            maxLength={5}
+          />
           <View style={styles.estimateRow}>
             <View style={styles.estimateInput}>
               <TextField
@@ -495,20 +487,8 @@ export default function ProjectDetailScreen() {
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>Сроки задачи</Text>
             <Text style={styles.modalSubtitle}>{editingTask?.title}</Text>
-            <TextField
-              label="Дата начала"
-              value={editingTaskStartDate}
-              onChangeText={setEditingTaskStartDate}
-              placeholder="ГГГГ-ММ-ДД"
-              autoCapitalize="none"
-            />
-            <TextField
-              label="Дата окончания"
-              value={editingTaskDueDate}
-              onChangeText={setEditingTaskDueDate}
-              placeholder="ГГГГ-ММ-ДД"
-              autoCapitalize="none"
-            />
+            <DatePickerField label="Дата начала" value={editingTaskStartDate} onChange={setEditingTaskStartDate} />
+            <DatePickerField label="Дата окончания" value={editingTaskDueDate} onChange={setEditingTaskDueDate} />
             <Button onPress={saveTaskDates} loading={savingTaskDates}>Сохранить</Button>
             <Button variant="ghost" onPress={() => setEditingTask(null)}>Отмена</Button>
           </View>

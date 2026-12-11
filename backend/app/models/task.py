@@ -1,10 +1,11 @@
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Time,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -54,6 +55,7 @@ class Task(TimestampMixin, Base):
     estimate_minutes: Mapped[int | None] = mapped_column(Integer)
     start_date: Mapped[date | None] = mapped_column(Date)
     due_date: Mapped[date | None] = mapped_column(Date)
+    scheduled_time: Mapped[time | None] = mapped_column(Time)
     priority: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
     position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="todo", nullable=False)

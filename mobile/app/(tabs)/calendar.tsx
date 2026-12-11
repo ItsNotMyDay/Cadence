@@ -10,6 +10,7 @@ import {
 } from "react-native";
 
 import { Button, Card, EmptyState, LoadingState, Page, PageTitle, TextField } from "@/components/ui";
+import { MonthCalendarModal } from "@/components/DatePickerField";
 import { apiRequest } from "@/services/api/client";
 import { colors } from "@/theme/colors";
 import { spacing } from "@/theme/spacing";
@@ -80,9 +81,11 @@ export default function CalendarScreen() {
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState("");
   const [modalVisible, setModalVisible] = useState(false);
+  const [monthPickerVisible, setMonthPickerVisible] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [estimate, setEstimate] = useState("30");
+  const [estimate, setEstimate] = useState("");
+  const [scheduledTime, setScheduledTime] = useState("");
   const [savingTask, setSavingTask] = useState(false);
 
   const weekDays = useMemo(
@@ -142,9 +145,13 @@ export default function CalendarScreen() {
 
   async function createPersonalTask() {
     if (!title.trim()) return;
-    const minutes = Number(estimate);
-    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
-      setError("Укажите длительность от 1 до 1440 минут.");
+    const minutes = estimate.trim() ? Number(estimate) : null;
+    if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)) {
+      setError("Длительность должна быть от 1 до 1440 минут.");
+      return;
+    }
+    if (scheduledTime.trim() && !/^([01]\d|2[0-3]):[0-5]\d$/.test(scheduledTime.trim())) {
+      setError("Время должно быть в формате ЧЧ:ММ.");
       return;
     }
 
@@ -158,12 +165,14 @@ export default function CalendarScreen() {
           description: description.trim() || null,
           scheduled_date: selectedDate,
           estimate_minutes: minutes,
+          scheduled_time: scheduledTime.trim() || null,
         }),
       });
       setModalVisible(false);
       setTitle("");
       setDescription("");
-      setEstimate("30");
+      setEstimate("");
+      setScheduledTime("");
       await loadCalendar();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось добавить задачу.");
@@ -223,12 +232,15 @@ export default function CalendarScreen() {
           <Pressable onPress={() => moveWeek(-1)} style={styles.weekArrow}>
             <Text style={styles.weekArrowText}>‹</Text>
           </Pressable>
-          <View style={styles.weekTitleWrap}>
-            <Text style={styles.weekTitle}>{formatWeek(weekStart)}</Text>
+          <Pressable onPress={() => setMonthPickerVisible(true)} style={styles.weekTitleWrap}>
+            <Text style={styles.weekTitle}>{formatWeek(weekStart)} ▾</Text>
             <Text style={styles.weekSubtitle}>
-              {weekDays[0].getDate()}–{weekDays[6].getDate()} числа
+              {weekDays[0].getDate()}–{weekDays[6].getDate()} числа · выбрать дату
             </Text>
-          </View>
+          </Pressable>
+          <Pressable onPress={() => { const now = new Date(); setSelectedDate(dateKey(now)); setWeekStart(mondayOf(now)); }} style={styles.todayButton}>
+            <Text style={styles.todayButtonText}>Сегодня</Text>
+          </Pressable>
           <Pressable onPress={() => moveWeek(1)} style={styles.weekArrow}>
             <Text style={styles.weekArrowText}>›</Text>
           </Pressable>
@@ -325,10 +337,10 @@ export default function CalendarScreen() {
             </View>
 
             {selectedDay.items.length > 0 ? (
-              selectedDay.items.map((item) => {
+              selectedDay.items.slice().sort((a, b) => Number(a.status === "done") - Number(b.status === "done")).map((item) => {
                 const done = item.status === "done";
                 return (
-                  <Card key={item.id} style={styles.itemCard}>
+                  <Card key={item.id} style={[styles.itemCard, done ? styles.itemCardDone : null]}>
                     <Pressable
                       accessibilityRole="checkbox"
                       accessibilityState={{ checked: done }}
@@ -342,11 +354,12 @@ export default function CalendarScreen() {
                         {item.title}
                       </Text>
                       <Text style={styles.itemSubtitle}>{item.subtitle}</Text>
+                      {item.scheduled_time ? <Text style={styles.itemTime}>В {item.scheduled_time.slice(0, 5)}</Text> : null}
                       {item.due_date ? (
                         <Text style={styles.itemDeadline}>Дедлайн: {item.due_date}</Text>
                       ) : null}
                     </View>
-                    <Text style={styles.itemMinutes}>{formatMinutes(item.planned_minutes)}</Text>
+                    {item.planned_minutes > 0 ? <Text style={styles.itemMinutes}>{formatMinutes(item.planned_minutes)}</Text> : null}
                   </Card>
                 );
               })
@@ -414,11 +427,19 @@ export default function CalendarScreen() {
               maxLength={10000}
             />
             <TextField
-              label="Сколько времени займёт, минут"
+              label="Длительность, минут (необязательно)"
               value={estimate}
               onChangeText={setEstimate}
-              placeholder="30"
+              placeholder="Например, 30"
               keyboardType="number-pad"
+            />
+            <TextField
+              label="Время выполнения (необязательно)"
+              value={scheduledTime}
+              onChangeText={setScheduledTime}
+              placeholder="ЧЧ:ММ"
+              keyboardType="numbers-and-punctuation"
+              maxLength={5}
             />
             <Button onPress={createPersonalTask} loading={savingTask} disabled={!title.trim()}>
               Добавить в календарь
@@ -427,6 +448,13 @@ export default function CalendarScreen() {
           </View>
         </View>
       </Modal>
+      <MonthCalendarModal
+        visible={monthPickerVisible}
+        value={selectedDate}
+        onSelect={(value) => { setSelectedDate(value); setWeekStart(mondayOf(parseDate(value))); }}
+        onClose={() => setMonthPickerVisible(false)}
+        title="Перейти к дате"
+      />
     </Page>
   );
 }
@@ -440,7 +468,9 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center",
   },
   weekArrowText: { color: colors.primary, fontSize: 28, lineHeight: 31, marginTop: -3 },
-  weekTitleWrap: { alignItems: "center", gap: 2 },
+  weekTitleWrap: { alignItems: "center", gap: 2, flex: 1 },
+  todayButton: { backgroundColor: colors.primarySoft, paddingHorizontal: 10, paddingVertical: 9, borderRadius: 12 },
+  todayButtonText: { color: colors.primary, fontSize: 11, fontWeight: "700" },
   weekTitle: { color: colors.ink, fontSize: 17, fontWeight: "700", textTransform: "capitalize" },
   weekSubtitle: { color: colors.muted, fontSize: 11 },
   weekStrip: { flexDirection: "row", gap: 5 },
@@ -476,6 +506,7 @@ const styles = StyleSheet.create({
   sectionTitle: { color: colors.ink, fontSize: 19, fontWeight: "700" },
   sectionSubtitle: { color: colors.muted, fontSize: 11, marginTop: 2 },
   itemCard: { flexDirection: "row", alignItems: "center", gap: 11, padding: 14 },
+  itemCardDone: { opacity: 0.52 },
   check: {
     width: 24, height: 24, borderRadius: 8, borderWidth: 1.5, borderColor: "#C9CEC8",
     alignItems: "center", justifyContent: "center",
@@ -486,6 +517,7 @@ const styles = StyleSheet.create({
   itemTitle: { color: colors.ink, fontSize: 14, fontWeight: "700" },
   itemTitleDone: { color: colors.muted, textDecorationLine: "line-through" },
   itemSubtitle: { color: colors.muted, fontSize: 11 },
+  itemTime: { color: colors.primary, fontSize: 10, fontWeight: "600" },
   itemDeadline: { color: colors.accent, fontSize: 10 },
   itemMinutes: { color: colors.primary, fontSize: 11, fontWeight: "700" },
   errorCard: { borderColor: colors.dangerSoft },

@@ -281,12 +281,12 @@ async def generate_user_plan(
             CalendarTask.user_id == current_user.id,
             CalendarTask.scheduled_date >= start_date,
             CalendarTask.scheduled_date <= end_date,
-            CalendarTask.status != "skipped",
+            CalendarTask.status == "todo",
         )
     )
     reserved_minutes_by_date: dict[date, int] = defaultdict(int)
     for personal_task in reserved_result.all():
-        reserved_minutes_by_date[personal_task.scheduled_date] += personal_task.estimate_minutes
+        reserved_minutes_by_date[personal_task.scheduled_date] += personal_task.estimate_minutes or 0
 
     # Only replace unfinished generated items in the requested period. Completed and
     # currently active items remain fixed commitments.
@@ -430,7 +430,7 @@ async def get_user_plan(
     )
     reserved_by_date: dict[date, int] = defaultdict(int)
     for personal_task in reserved_result.all():
-        reserved_by_date[personal_task.scheduled_date] += personal_task.estimate_minutes
+        reserved_by_date[personal_task.scheduled_date] += personal_task.estimate_minutes or 0
 
     day_reads: list[PlanningDayRead] = []
     for plan_date in dates:

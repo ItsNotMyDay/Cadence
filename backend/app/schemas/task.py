@@ -45,6 +45,7 @@ class TaskRead(BaseModel):
     estimate_minutes: int | None
     start_date: date | None
     due_date: date | None
+    scheduled_time: time | None
     priority: int
     position: int
     status: TaskStatus
