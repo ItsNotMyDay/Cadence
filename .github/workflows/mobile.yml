@@ -37,5 +37,8 @@ jobs:
       - name: Bundle Android app
         run: npx expo export --platform android
 
+      - name: Bundle web app
+        run: npx expo export --platform web
+
       - name: TypeScript
         run: npm run typecheck
