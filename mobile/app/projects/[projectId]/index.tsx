@@ -147,7 +147,7 @@ export default function ProjectDetailScreen() {
   }, [aiJob?.id, aiJob?.status]);
 
   const taskDepth = useMemo(() => {
-    const byId = new Map(tasks.map((task) => [task.id, task]));
+    const byId = new Map(tasks.map((task) => [task.id, task] as const));
     const depths = new Map<string, number>();
     for (const task of tasks) {
       let depth = 0;
