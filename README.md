@@ -14,6 +14,10 @@ Cadence is a personal task planner designed to make large goals manageable throu
 
 See backend/README.md for Windows setup, database migrations, first-user creation and local development commands.
 
+## Mobile quick start
+
+See [mobile/README.md](mobile/README.md) for Expo setup, Android Emulator and physical-phone connection instructions.
+
 ## Local AI runtime
 
 The backend connects to Strata through its OpenAI-compatible API. By default it expects Strata on http://127.0.0.1:8080/v1. The mobile app must never connect to the LLM runtime directly.
