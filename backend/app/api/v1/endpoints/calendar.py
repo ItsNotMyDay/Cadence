@@ -121,16 +121,20 @@ async def read_calendar(
         plan = plans.get(plan_date)
         is_working_day = WEEKDAY_CODES[plan_date.weekday()] in working_days
         capacity = (
-            plan.capacity_minutes
-            if plan is not None
-            else preference_capacity if is_working_day else 0
+            (plan.capacity_minutes if plan is not None else preference_capacity)
+            if is_working_day
+            else 0
         )
-        buffer = plan.buffer_minutes if plan is not None else int(capacity * 0.20)
+        buffer = (
+            plan.buffer_minutes
+            if plan is not None and is_working_day
+            else int(capacity * 0.20)
+        )
         items = items_by_date.get(plan_date, [])
         planned = sum(
             item.planned_minutes
             for item in items
-            if item.status != "skipped"
+            if item.status not in ("skipped", "cancelled")
         )
         available = max(0, capacity - buffer)
         day_reads.append(

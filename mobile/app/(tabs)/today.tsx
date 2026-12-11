@@ -68,7 +68,7 @@ export default function TodayScreen() {
     return <LoadingState label="Собираем ваш день..." />;
   }
 
-  const hasPlan = Boolean(day && day.capacity_minutes > 0);
+  const hasPlan = Boolean(day && (day.capacity_minutes > 0 || day.items.length > 0));
   const progress = day && day.capacity_minutes > 0
     ? Math.min(100, Math.round((day.planned_minutes / day.capacity_minutes) * 100))
     : 0;
