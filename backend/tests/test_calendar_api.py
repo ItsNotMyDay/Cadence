@@ -95,6 +95,8 @@ async def test_calendar_personal_task_and_project_task_dates(client: AsyncClient
         },
     )
     assert personal_response.status_code == 201
+    assert personal_response.json()["estimate_minutes"] is None
+    assert personal_response.json()["scheduled_time"] == "18:30:00"
     personal_task_id = personal_response.json()["id"]
 
     calendar_response = await client.get(
@@ -106,6 +108,7 @@ async def test_calendar_personal_task_and_project_task_dates(client: AsyncClient
     assert monday["planned_minutes"] == 0
     assert monday["items"][0]["kind"] == "personal_task"
     assert monday["items"][0]["title"] == "Buy groceries"
+    assert monday["items"][0]["scheduled_time"] == "18:30:00"
 
     completed = await client.patch(
         f"/api/v1/calendar/tasks/{personal_task_id}",
