@@ -50,8 +50,10 @@ async def claim_next_job(worker_id: str) -> str | None:
             statement,
             {
                 "worker_id": worker_id,
-                "lease_expires_at": lease_expires_at,
-                "now": now,
+                # Text SQL bypasses SQLAlchemy's DateTime bind processor. Pass the
+                # same timezone-normalized SQLite representation used by the dialect.
+                "lease_expires_at": lease_expires_at.replace(tzinfo=None).isoformat(sep=" "),
+                "now": now.replace(tzinfo=None).isoformat(sep=" "),
             },
         )
         job_id = result.scalar_one_or_none()
