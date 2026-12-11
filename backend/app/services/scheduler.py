@@ -20,6 +20,7 @@ class ScheduleTask:
     due_date: date | None
     project_target_date: date | None
     position: int = 0
+    start_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,7 @@ class ScheduleDay:
     plan_date: date
     capacity_minutes: int
     buffer_minutes: int
+    reserved_minutes: int = 0
     items: list[PlannedItem] = field(default_factory=list)
 
     @property
@@ -61,7 +63,7 @@ class ScheduleDay:
 
     @property
     def free_minutes(self) -> int:
-        return max(0, self.capacity_minutes - self.buffer_minutes - self.planned_minutes)
+        return max(0, self.capacity_minutes - self.buffer_minutes - self.planned_minutes - self.reserved_minutes)
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,7 @@ class UnscheduledTask:
         "capacity",
         "no_working_days",
         "already_scheduled",
+        "not_started",
     ]
     blocked_by: tuple[str, ...] = ()
     estimate_was_assumed: bool = False
@@ -104,6 +107,7 @@ def generate_schedule(
     future_planned_minutes_by_task: dict[str, int] | None = None,
     future_planned_task_ids: set[str] | None = None,
     fixed_items_by_date: dict[date, list[FixedScheduleItem]] | None = None,
+    reserved_minutes_by_date: dict[date, int] | None = None,
     assumed_estimate_minutes: int = 30,
 ) -> ScheduleResult:
     """Build a stable, dependency-aware schedule without making any database calls."""
@@ -112,6 +116,7 @@ def generate_schedule(
     future_planned_minutes_by_task = future_planned_minutes_by_task or {}
     future_planned_task_ids = future_planned_task_ids or set()
     fixed_items_by_date = fixed_items_by_date or {}
+    reserved_minutes_by_date = reserved_minutes_by_date or {}
 
     working = {day.lower() for day in working_days if day.lower() in WEEKDAY_CODES}
     task_by_id = {task.id: task for task in tasks}
@@ -155,6 +160,7 @@ def generate_schedule(
             plan_date=plan_date,
             capacity_minutes=capacity,
             buffer_minutes=buffer,
+            reserved_minutes=max(0, reserved_minutes_by_date.get(plan_date, 0)),
             items=[
                 PlannedItem(
                     task_id=item.task_id,
@@ -175,7 +181,7 @@ def generate_schedule(
         if WEEKDAY_CODES[plan_date.weekday()] not in working:
             continue
 
-        available = max(0, capacity - buffer - day.planned_minutes)
+        available = max(0, capacity - buffer - day.planned_minutes - day.reserved_minutes)
         worked_today = {item.task_id for item in fixed}
 
         while available > 0:
@@ -186,6 +192,7 @@ def generate_schedule(
                 and remaining.get(task.id, 0) > 0
                 and task.id not in future_planned_task_ids
                 and task.id not in worked_today
+                and (task.start_date is None or plan_date >= task.start_date)
                 and prerequisites.get(task.id, set()).issubset(completed_ids)
             ]
             if not ready:
@@ -240,7 +247,10 @@ def generate_schedule(
                     if prerequisite_id not in completed_ids
                 )
             )
-            if blockers:
+            if task_by_id[task.id].start_date is not None and task_by_id[task.id].start_date > schedule_days[-1].plan_date:
+                reason = "not_started"
+                blocked_by = ()
+            elif blockers:
                 reason = "dependency_blocked"
                 blocked_by = blockers
             elif not working:

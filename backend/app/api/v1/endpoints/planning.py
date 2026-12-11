@@ -7,6 +7,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.dependencies import get_current_user, get_db_session
+from app.models.calendar import CalendarTask
 from app.models.planning import DailyPlan, DailyPlanItem
 from app.models.project import Project
 from app.models.task import Task, TaskDependency
@@ -65,6 +66,7 @@ def _period_from_schedule(
                 date=day.plan_date,
                 capacity_minutes=day.capacity_minutes,
                 buffer_minutes=day.buffer_minutes,
+                reserved_minutes=day.reserved_minutes,
                 planned_minutes=day.planned_minutes,
                 free_minutes=day.free_minutes,
                 items=items,
@@ -164,6 +166,18 @@ async def generate_user_plan(
             parent_id = parent.parent_task_id
         return status_value
 
+    def inherited_start_date(task: Task, project: Project) -> date | None:
+        candidates = [value for value in (task.start_date, project.start_date) if value is not None]
+        parent_id = task.parent_task_id
+        while parent_id:
+            parent = task_map.get(parent_id)
+            if parent is None:
+                break
+            if parent.start_date is not None:
+                candidates.append(parent.start_date)
+            parent_id = parent.parent_task_id
+        return max(candidates) if candidates else None
+
     def inherited_due_date(task: Task, project: Project) -> date | None:
         if task.due_date:
             return task.due_date
@@ -197,6 +211,10 @@ async def generate_user_plan(
             ),
             project_target_date=project_map[task_map[task_id].project_id].target_date,
             position=task_map[task_id].position,
+            start_date=inherited_start_date(
+                task_map[task_id],
+                project_map[task_map[task_id].project_id],
+            ),
         )
         for task_id in sorted(leaf_ids)
     ]
@@ -258,6 +276,18 @@ async def generate_user_plan(
                 )
             )
 
+    reserved_result = await db.scalars(
+        select(CalendarTask).where(
+            CalendarTask.user_id == current_user.id,
+            CalendarTask.scheduled_date >= start_date,
+            CalendarTask.scheduled_date <= end_date,
+            CalendarTask.status != "skipped",
+        )
+    )
+    reserved_minutes_by_date: dict[date, int] = defaultdict(int)
+    for personal_task in reserved_result.all():
+        reserved_minutes_by_date[personal_task.scheduled_date] += personal_task.estimate_minutes
+
     # Only replace unfinished generated items in the requested period. Completed and
     # currently active items remain fixed commitments.
     replaceable_items = (
@@ -315,6 +345,7 @@ async def generate_user_plan(
         future_planned_minutes_by_task=dict(future_planned_minutes),
         future_planned_task_ids=future_planned_ids,
         fixed_items_by_date=dict(fixed_by_date),
+        reserved_minutes_by_date=dict(reserved_minutes_by_date),
     )
 
     for day in result.days:
@@ -389,6 +420,18 @@ async def get_user_plan(
             )
         )
 
+    reserved_result = await db.scalars(
+        select(CalendarTask).where(
+            CalendarTask.user_id == current_user.id,
+            CalendarTask.scheduled_date >= start,
+            CalendarTask.scheduled_date <= end,
+            CalendarTask.status != "skipped",
+        )
+    )
+    reserved_by_date: dict[date, int] = defaultdict(int)
+    for personal_task in reserved_result.all():
+        reserved_by_date[personal_task.scheduled_date] += personal_task.estimate_minutes
+
     day_reads: list[PlanningDayRead] = []
     for plan_date in dates:
         plan = plans.get(plan_date)
@@ -396,13 +439,15 @@ async def get_user_plan(
         buffer = plan.buffer_minutes if plan else 0
         items = items_by_date.get(plan.id, []) if plan else []
         planned = sum(item.planned_minutes for item in items)
+        reserved = reserved_by_date.get(plan_date, 0)
         day_reads.append(
             PlanningDayRead(
                 date=plan_date,
                 capacity_minutes=capacity,
                 buffer_minutes=buffer,
+                reserved_minutes=reserved,
                 planned_minutes=planned,
-                free_minutes=max(0, capacity - buffer - planned),
+                free_minutes=max(0, capacity - buffer - planned - reserved),
                 items=items,
             )
         )

@@ -27,6 +27,7 @@ class PlanningDayRead(BaseModel):
     date: date
     capacity_minutes: int
     buffer_minutes: int
+    reserved_minutes: int = 0
     planned_minutes: int
     free_minutes: int
     items: list[PlannedTaskRead]
@@ -42,6 +43,7 @@ class UnscheduledTaskRead(BaseModel):
         "capacity",
         "no_working_days",
         "already_scheduled",
+        "not_started",
     ]
     blocked_by: list[str] = Field(default_factory=list)
     estimate_was_assumed: bool = False
