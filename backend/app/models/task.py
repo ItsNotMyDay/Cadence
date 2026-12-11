@@ -52,6 +52,7 @@ class Task(TimestampMixin, Base):
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     estimate_minutes: Mapped[int | None] = mapped_column(Integer)
+    start_date: Mapped[date | None] = mapped_column(Date)
     due_date: Mapped[date | None] = mapped_column(Date)
     priority: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
     position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
