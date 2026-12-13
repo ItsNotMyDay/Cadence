@@ -114,7 +114,7 @@ object CadeMemoryStore {
                 if (score > 0) matches.add(score to "${item.optString("role")}: ${text.take(900)}")
             }
         }
-        return matches.sortedByDescending { it.first }.take(limit).joinToString("\\n")
+        return matches.sortedByDescending { it.first }.take(limit).joinToString("\n")
     }
 
     fun clear(context: Context) {
