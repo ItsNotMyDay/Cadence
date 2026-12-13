@@ -32,7 +32,7 @@ The assistant can invoke multiple tools in sequence, then continue its response 
 
 Tool support depends on the selected model and the OpenAI-compatible server accepting the `tools` field and streaming `tool_calls`. Models without function-calling support may return an API error rather than executing tools.
 
-## Voice mode notes
+## Android permissions\nThe Settings dialog includes a permission overview for notifications, contacts, calendar and microphone, with separate user-triggered requests and a shortcut to Android app settings. Permissions are never granted automatically. Android may require reopening Settings to refresh the displayed status after returning from the system permission dialog.\n\n## Voice mode notes
 Enable one or both wake modes in Settings. Android asks for microphone and notification permissions. Start the listener while Cade is visible; Android restricts starting microphone foreground services from the background. The service displays an ongoing notification while listening.
 
 The wake listener uses the device's configured Android speech recognition provider, not a dedicated low-power on-device hotword engine. Availability, offline recognition, battery use, and lock-screen reliability depend on the device and provider. Some manufacturers may stop background services unless battery optimization is disabled for Cade. A notification tap is required to bring the app to the foreground; Android may prevent apps from opening activities directly from the background.
