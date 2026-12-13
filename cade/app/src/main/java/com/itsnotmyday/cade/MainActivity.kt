@@ -171,8 +171,8 @@ private fun CadeApp() {
                                 }
                             }
                             if (model.isBlank()) model = models.firstOrNull().orEmpty()
-                            error = null
-                        } catch (e: Throwable) { error = e.message ?: "Ошибка подключения" }
+                            errorMessage = null
+                        } catch (e: Throwable) { errorMessage = e.message ?: "Ошибка подключения" }
                     }
                 }) { Text("Сохранить и подключиться") }
             },
