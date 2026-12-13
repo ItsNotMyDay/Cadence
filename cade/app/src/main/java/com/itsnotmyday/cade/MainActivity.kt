@@ -75,6 +75,9 @@ private fun CadeApp(initialPrompt: String = "") {
     var memoryEnabled by remember { mutableStateOf(prefs.getBoolean("memory_enabled", false)) }
     var showMemoryConsent by remember { mutableStateOf(!prefs.getBoolean("memory_consent_decided", false)) }
     var showClearMemoryConfirm by remember { mutableStateOf(false) }
+    var memorySyncEnabled by remember { mutableStateOf(prefs.getBoolean("memory_sync_enabled", false)) }
+    var showSyncConsent by remember { mutableStateOf(false) }
+    var memorySyncStatus by remember { mutableStateOf("Синхронизация не настроена") }
     var incognito by remember { mutableStateOf(false) }
     var conversationId by remember { mutableStateOf(prefs.getString("active_conversation_id", null) ?: UUID.randomUUID().toString()) }
     var messages by remember {
@@ -307,6 +310,22 @@ private fun CadeApp(initialPrompt: String = "") {
                 }) { Text("Не разрешать") }
             }
         )
+        if (showSyncConsent) AlertDialog(
+            onDismissRequest = { showSyncConsent = false },
+            title = { Text("Разрешить синхронизацию памяти?") },
+            text = { Text("Текст обычных переписок будет передаваться с этого телефона на твой компьютер через защищённое соединение Tailscale и храниться в Cade Gateway. При синхронизации Cade также получает записи с компьютера. Фотографии и чаты инкогнито не передаются. Доступ защищён отдельным токеном Gateway. Можно отключить синхронизацию в любой момент; уже отправленные копии останутся на компьютере, пока ты отдельно их не удалишь.") },
+            confirmButton = {
+                Button(onClick = {
+                    memorySyncEnabled = true
+                    prefs.edit().putBoolean("memory_sync_enabled", true).apply()
+                    showSyncConsent = false
+                    memorySyncStatus = "Синхронизация разрешена"
+                }) { Text("Разрешить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSyncConsent = false }) { Text("Отмена") }
+            }
+        )
         if (showClearMemoryConfirm) AlertDialog(
             onDismissRequest = { showClearMemoryConfirm = false },
             title = { Text("Удалить всю память?") },
@@ -351,6 +370,55 @@ private fun CadeApp(initialPrompt: String = "") {
                         })
                     }
                     Text("При включении Cade сохраняет текст обычных чатов на этом телефоне и может находить в них полезные фрагменты. Фото не сохраняются. При ответе найденные фрагменты передаются выбранной модели как часть запроса. Инкогнито-чаты не читают и не пополняют память.", style = MaterialTheme.typography.bodySmall)
+                    Divider()
+                    Text("Синхронизация с компьютером", style = MaterialTheme.typography.titleSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (memorySyncEnabled) "Синхронизация разрешена" else "Только локальная память")
+                            Text("Отдельное согласие, не включается вместе с памятью.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(checked = memorySyncEnabled, onCheckedChange = { enabled ->
+                            if (enabled && !memorySyncEnabled) showSyncConsent = true
+                            else {
+                                memorySyncEnabled = false
+                                prefs.edit().putBoolean("memory_sync_enabled", false).apply()
+                                memorySyncStatus = "Синхронизация выключена"
+                            }
+                        })
+                    }
+                    Text(memorySyncStatus, style = MaterialTheme.typography.bodySmall)
+                    Button(
+                        enabled = memorySyncEnabled && memoryEnabled && endpoint.isNotBlank() && !busy,
+                        onClick = {
+                            scope.launch {
+                                memorySyncStatus = "Синхронизация…"
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        val base = endpoint.trim().trimEnd('/')
+                                        val auth = "Bearer $apiKey"
+                                        val getRequest = Request.Builder().url("$base/memory")
+                                            .header("Authorization", auth).get().build()
+                                        val remote = client.newCall(getRequest).execute().use { response ->
+                                            if (!response.isSuccessful) error("Gateway вернул HTTP ${response.code}")
+                                            JSONObject(response.body?.string().orEmpty())
+                                        }
+                                        CadeMemoryStore.mergeSnapshot(context, remote)
+                                        val snapshot = CadeMemoryStore.exportSnapshot(context)
+                                        val body = snapshot.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+                                        val putRequest = Request.Builder().url("$base/memory")
+                                            .header("Authorization", auth).put(body).build()
+                                        client.newCall(putRequest).execute().use { response ->
+                                            if (!response.isSuccessful) error("Gateway вернул HTTP ${response.code}")
+                                        }
+                                    }
+                                    memorySyncStatus = "Память синхронизирована"
+                                } catch (e: Throwable) {
+                                    memorySyncStatus = "Ошибка синхронизации: ${e.message ?: "нет соединения"}"
+                                }
+                            }
+                        }
+                    ) { Text("Синхронизировать сейчас") }
+                    Text("Синхронизация двусторонняя: более новая версия чата сохраняется. Требуется настроенный Gateway и HTTPS-адрес Tailscale.", style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { showClearMemoryConfirm = true }) { Text("Удалить всю локальную память") }
                     Divider()
                     Text("Подключение к Strata", style = MaterialTheme.typography.titleSmall)
