@@ -77,6 +77,7 @@ private fun CadeApp(initialPrompt: String = "") {
     var showClearMemoryConfirm by remember { mutableStateOf(false) }
     var memorySyncEnabled by remember { mutableStateOf(prefs.getBoolean("memory_sync_enabled", false)) }
     var showSyncConsent by remember { mutableStateOf(false) }
+    var showClearRemoteMemoryConfirm by remember { mutableStateOf(false) }
     var memorySyncStatus by remember { mutableStateOf("Синхронизация не настроена") }
     var incognito by remember { mutableStateOf(false) }
     var conversationId by remember { mutableStateOf(prefs.getString("active_conversation_id", null) ?: UUID.randomUUID().toString()) }
@@ -325,6 +326,33 @@ private fun CadeApp(initialPrompt: String = "") {
             dismissButton = {
                 TextButton(onClick = { showSyncConsent = false }) { Text("Отмена") }
             }
+        )
+        if (showClearRemoteMemoryConfirm) AlertDialog(
+            onDismissRequest = { showClearRemoteMemoryConfirm = false },
+            title = { Text("Удалить память с компьютера?") },
+            text = { Text("Будут удалены все переписки, ранее синхронизированные на Cade Gateway. Локальная память на телефоне останется. Это действие нельзя отменить.") },
+            confirmButton = {
+                Button(onClick = {
+                    showClearRemoteMemoryConfirm = false
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                val base = endpoint.trim().trimEnd('/')
+                                if (!base.startsWith("https://", ignoreCase = true)) error("Для удаления требуется HTTPS Tailscale URL.")
+                                val request = Request.Builder().url("$base/memory")
+                                    .header("Authorization", "Bearer $apiKey").delete().build()
+                                client.newCall(request).execute().use { response ->
+                                    if (!response.isSuccessful) error("Gateway вернул HTTP ${response.code}")
+                                }
+                            }
+                            memorySyncStatus = "Копия на компьютере удалена"
+                        } catch (e: Throwable) {
+                            memorySyncStatus = "Не удалось удалить копию: ${e.message ?: "нет соединения"}"
+                        }
+                    }
+                }) { Text("Удалить копию") }
+            },
+            dismissButton = { TextButton(onClick = { showClearRemoteMemoryConfirm = false }) { Text("Отмена") } }
         )
         if (showClearMemoryConfirm) AlertDialog(
             onDismissRequest = { showClearMemoryConfirm = false },
