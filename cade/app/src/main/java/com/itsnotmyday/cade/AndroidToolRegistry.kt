@@ -131,7 +131,7 @@ object AndroidToolRegistry {
             .distinctBy { it.second }
             .sortedBy { it.first.lowercase() }
         if (apps.isEmpty()) return "Android не вернул список запускаемых приложений."
-        return apps.joinToString("\\n") { (label, pkg) -> "$label — $pkg" }
+        return apps.joinToString("\n") { (label, pkg) -> "$label — $pkg" }
     }
 
     private fun openSettings(context: Context, args: JSONObject): String {
@@ -150,7 +150,8 @@ object AndroidToolRegistry {
         context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return "Открыл раздел системных настроек: $section."
     }
-\n    private fun openApp(context: Context, args: JSONObject): String {
+
+    private fun openApp(context: Context, args: JSONObject): String {
         val packageName = args.getString("package_name").trim()
         require(packageName.isNotBlank()) { "Не указан package name." }
         val launch = context.packageManager.getLaunchIntentForPackage(packageName)
