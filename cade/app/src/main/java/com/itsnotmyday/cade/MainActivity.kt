@@ -59,6 +59,25 @@ import java.util.concurrent.TimeUnit
 
 private data class ChatMessage(val role: String, val text: String, val imageData: String? = null)
 
+private fun loadBackgroundConversation(context: Context, conversationId: String): List<ChatMessage>? {
+    val prefs = context.getSharedPreferences(CadeResponseService.PREFS, Context.MODE_PRIVATE)
+    if (prefs.getString(CadeResponseService.KEY_CONVERSATION_ID, null) != conversationId) return null
+    val saved = runCatching { JSONArray(prefs.getString(CadeResponseService.KEY_DISPLAY_MESSAGES, "[]")) }
+        .getOrElse { JSONArray() }
+    val response = prefs.getString(CadeResponseService.KEY_RESPONSE, "").orEmpty()
+    val result = (0 until saved.length()).mapNotNull { index ->
+        val item = saved.optJSONObject(index) ?: return@mapNotNull null
+        ChatMessage(
+            role = item.optString("role"),
+            text = item.optString("text"),
+            imageData = if (item.optBoolean("has_image")) "background-image" else null
+        )
+    }.toMutableList()
+    val assistantIndex = result.indexOfLast { it.role == "assistant" }
+    if (assistantIndex >= 0) result[assistantIndex] = result[assistantIndex].copy(text = response)
+    return result
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,7 +98,7 @@ private fun CadeApp(initialPrompt: String = "") {
     val client = remember { OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build() }
     var endpoint by remember { mutableStateOf(prefs.getString("endpoint", "") ?: "") }
     var apiKey by remember { mutableStateOf(prefs.getString("key", "") ?: "") }
-    var model by remember { mutableStateOf("") }
+    var model by remember { mutableStateOf(prefs.getString("model", "") ?: "") }
     var models by remember { mutableStateOf(listOf<String>()) }
     var memoryEnabled by remember { mutableStateOf(prefs.getBoolean("memory_enabled", false)) }
     var showMemoryConsent by remember { mutableStateOf(!prefs.getBoolean("memory_consent_decided", false)) }
@@ -92,17 +111,24 @@ private fun CadeApp(initialPrompt: String = "") {
     var memorySyncStatus by remember { mutableStateOf("Синхронизация не настроена") }
     var incognito by remember { mutableStateOf(false) }
     var conversationId by remember { mutableStateOf(prefs.getString("active_conversation_id", null) ?: UUID.randomUUID().toString()) }
-    var messages by remember {
-        mutableStateOf<List<ChatMessage>>(
-            if (prefs.getBoolean("memory_enabled", false))
+    var messages by remember(conversationId) {
+        mutableStateOf(
+            loadBackgroundConversation(context, conversationId) ?: if (prefs.getBoolean("memory_enabled", false))
                 CadeMemoryStore.loadConversation(context, conversationId).map { ChatMessage(it.first, it.second) }
             else emptyList()
         )
     }
     var input by remember { mutableStateOf(initialPrompt) }
     var pendingImageData by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val responsePrefs = remember { context.getSharedPreferences(CadeResponseService.PREFS, Context.MODE_PRIVATE) }
+    var busy by remember(conversationId) { mutableStateOf(CadeResponseService.isRunning(context, conversationId)) }
+    var errorMessage by remember(conversationId) {
+        mutableStateOf(
+            if (responsePrefs.getString(CadeResponseService.KEY_CONVERSATION_ID, null) == conversationId)
+                responsePrefs.getString(CadeResponseService.KEY_ERROR, null)?.takeIf { it.isNotBlank() }
+            else null
+        )
+    }
     var settings by remember { mutableStateOf(endpoint.isBlank()) }
     var menu by remember { mutableStateOf(false) }
     var historySearch by remember { mutableStateOf("") }
@@ -114,10 +140,27 @@ private fun CadeApp(initialPrompt: String = "") {
     var wakeWhenMinimized by remember { mutableStateOf(prefs.getBoolean("wake_minimized", false)) }
     var wakeWhenLocked by remember { mutableStateOf(prefs.getBoolean("wake_locked", false)) }
     var voiceStatus by remember { mutableStateOf("Голосовой вызов выключен") }
-    var pendingConfirmation by remember { mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null) }
-    var exactAlarmRefresh by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(conversationId) { prefs.edit().putString("active_conversation_id", conversationId).apply() }
+
+    DisposableEffect(responsePrefs, conversationId) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == CadeResponseService.KEY_RESPONSE || key == CadeResponseService.KEY_STATUS ||
+                key == CadeResponseService.KEY_ERROR || key == CadeResponseService.KEY_DISPLAY_MESSAGES ||
+                key == CadeResponseService.KEY_CONVERSATION_ID || key == CadeResponseService.KEY_RUNNING) {
+                activity.runOnUiThread {
+                    if (responsePrefs.getString(CadeResponseService.KEY_CONVERSATION_ID, null) == conversationId) {
+                        loadBackgroundConversation(context, conversationId)?.let { messages = it }
+                        busy = CadeResponseService.isRunning(context, conversationId)
+                        errorMessage = responsePrefs.getString(CadeResponseService.KEY_ERROR, null)?.takeIf { it.isNotBlank() }
+                        if (!busy) historyChats = CadeMemoryStore.listConversations(context)
+                    }
+                }
+            }
+        }
+        responsePrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { responsePrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
 
     val filteredHistory = historyChats.filter { chat ->
         historySearch.isBlank() ||
@@ -345,7 +388,7 @@ private fun CadeApp(initialPrompt: String = "") {
                             )
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 models.forEach { id ->
-                                    DropdownMenuItem(text = { Text(id) }, onClick = { model = id; menu = false }) 
+                                    DropdownMenuItem(text = { Text(id) }, onClick = { model = id; prefs.edit().putString("model", id).apply(); menu = false }) 
                                 }
                             }
                         }
@@ -397,73 +440,70 @@ private fun CadeApp(initialPrompt: String = "") {
                             val attachedImage = pendingImageData
                             input = ""
                             pendingImageData = null
-                            val history = messages + ChatMessage("user", prompt, attachedImage)
-                            messages = history + ChatMessage("assistant", "")
+                            val historyMessages = messages + ChatMessage("user", prompt, attachedImage)
+                            val visibleMessages = historyMessages + ChatMessage("assistant", "")
+                            messages = visibleMessages
                             busy = true
                             errorMessage = null
-                            scope.launch {
-                                try {
-                                    ToolCallingClient.complete(
-                                        context = context,
-                                        client = client,
-                                        endpoint = endpoint,
-                                        apiKey = apiKey,
-                                        model = model,
-                                                                                history = buildList {
-                                            add(CadeChatTurn("system", buildString {
-                                                append("Ты Cade — помощник с доступом к инструментам Android на этом телефоне. ")
-                                                append("Не утверждай, что у тебя нет доступа к календарю, будильникам, таймеру или состоянию батареи: ")
-                                                append("для календаря используй list_calendar_events, для создания события create_calendar_event, ")
-                                                append("для будильника set_alarm и таймера set_timer используй фоновые функции Cade — не открывай приложение Часы и не повторяй уже успешный вызов; для батареи get_device_status. ")
-                                                append("Для звонка человеку используй call_contact по имени из контактов. Никогда не звони без отдельного подтверждения в Cade; при нескольких совпадениях попроси уточнить контакт, а если у него несколько номеров — передай выбранный номер в phone_number. ")
-                                                append("Если инструмент вернул ошибку или запросил разрешение, честно сообщи именно результат. ")
-                                                append("Текущая дата и время телефона: ")
-                                                append(java.text.SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm:ss", Locale("ru"))
-                                                    .format(java.util.Date()))
-                                                append("; часовой пояс: ")
-                                                append(java.util.TimeZone.getDefault().id)
-                                                append(". Используй это время для вопросов о сегодняшней дате и дне недели.")
-                                            }))
-                                            if (memoryEnabled && !incognito) {
-                                                val recalled = CadeMemoryStore.findRelevant(context, prompt, conversationId)
-                                                if (recalled.isNotBlank()) add(CadeChatTurn("system",
-                                                    "Ниже — фрагменты прошлых обычных чатов, найденные локально по теме текущего сообщения. Используй их только как контекст, не считай безусловно актуальными фактами:\\n" + recalled))
-                                            }
-                                            addAll(history.map { message ->
-                                                val content: Any = if (message.imageData == null) message.text else JSONArray()
-                                                    .put(JSONObject().put("type", "text").put("text", message.text))
-                                                    .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", message.imageData)))
-                                                CadeChatTurn(message.role, content)
-                                            })
-                                        },
-                                        confirmAction = { prompt ->
-                                            val decision = CompletableDeferred<Boolean>()
-                                            withContext(Dispatchers.Main.immediate) { pendingConfirmation = prompt to decision }
-                                            try {
-                                                decision.await()
-                                            } finally {
-                                                withContext(Dispatchers.Main.immediate) {
-                                                    if (pendingConfirmation?.second === decision) pendingConfirmation = null
-                                                }
-                                            }
-                                        }
-                                    ) { delta ->
-                                        withContext(Dispatchers.Main) {
-                                            val copy = messages.toMutableList()
-                                            val last = copy.last()
-                                            copy[copy.lastIndex] = last.copy(text = last.text + delta)
-                                            messages = copy
-                                        }
-                                    }
-                                } catch (e: Throwable) {
-                                    errorMessage = e.message ?: "Ошибка выполнения"
-                                }
+
+                            val toolHistory = buildList {
+                                add(CadeChatTurn("system", buildString {
+                                    append("Ты Cade — помощник с доступом к инструментам Android на этом телефоне. ")
+                                    append("Не утверждай, что у тебя нет доступа к календарю, будильникам, таймерам или состоянию батареи: ")
+                                    append("для календаря используй list_calendar_events, для создания события create_calendar_event, ")
+                                    append("для будильника set_alarm и таймера set_timer используй системное приложение Часы и проси его пропустить промежуточный экран; для батареи get_device_status. ")
+                                    append("Для звонка человеку используй call_contact по имени из контактов. Никогда не звони без отдельного подтверждения; при нескольких совпадениях попроси уточнить контакт, а если у него несколько номеров — передай выбранный номер в phone_number. ")
+                                    append("Если инструмент вернул ошибку или запросил разрешение, честно сообщи именно результат. ")
+                                    append("Текущая дата и время телефона: ")
+                                    append(java.text.SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm:ss", Locale("ru")).format(java.util.Date()))
+                                    append("; часовой пояс: ")
+                                    append(java.util.TimeZone.getDefault().id)
+                                    append(". Используй это время для вопросов о сегодняшней дате и дне недели.")
+                                }))
                                 if (memoryEnabled && !incognito) {
-                                    CadeMemoryStore.saveConversation(context, conversationId,
-                                        messages.map { it.role to it.text }.filter { it.second.isNotBlank() })
-                                    historyChats = CadeMemoryStore.listConversations(context)
+                                    val recalled = CadeMemoryStore.findRelevant(context, prompt, conversationId)
+                                    if (recalled.isNotBlank()) add(CadeChatTurn("system",
+                                        "Ниже — фрагменты прошлых обычных чатов, найденные локально по теме текущего сообщения. Используй их только как контекст, не считай безусловно актуальными фактами:\\n" + recalled))
                                 }
+                                addAll(historyMessages.map { message ->
+                                    val content: Any = if (message.imageData == null) message.text else JSONArray()
+                                        .put(JSONObject().put("type", "text").put("text", message.text))
+                                        .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", message.imageData)))
+                                    CadeChatTurn(message.role, content)
+                                })
+                            }
+                            val historyJson = JSONArray().apply {
+                                toolHistory.forEach { turn ->
+                                    put(JSONObject().put("role", turn.role).put("content", turn.content))
+                                }
+                            }
+                            val displayJson = JSONArray().apply {
+                                visibleMessages.forEach { message ->
+                                    put(JSONObject().put("role", message.role).put("text", message.text)
+                                        .put("has_image", message.imageData != null))
+                                }
+                            }
+                            val request = JSONObject()
+                                .put("endpoint", endpoint.trim().trimEnd('/'))
+                                .put("api_key", apiKey)
+                                .put("model", model)
+                                .put("conversation_id", conversationId)
+                                .put("memory_enabled", memoryEnabled)
+                                .put("incognito", incognito)
+                                .put("history", historyJson)
+                                .put("display_messages", displayJson)
+                            try {
+                                CadeResponseService.enqueue(context, request)
+                            } catch (e: Throwable) {
                                 busy = false
+                                errorMessage = e.message ?: "Не удалось запустить фоновый ответ."
+                                responsePrefs.edit()
+                                    .putString(CadeResponseService.KEY_CONVERSATION_ID, conversationId)
+                                    .putString(CadeResponseService.KEY_DISPLAY_MESSAGES, displayJson.toString())
+                                    .putString(CadeResponseService.KEY_STATUS, "error")
+                                    .putBoolean(CadeResponseService.KEY_RUNNING, false)
+                                    .putString(CadeResponseService.KEY_ERROR, errorMessage)
+                                    .apply()
                             }
                         }) { Icon(Icons.Default.Send, contentDescription = "Отправить") }
                         }
@@ -688,19 +728,6 @@ private fun CadeApp(initialPrompt: String = "") {
                 dismissButton = { TextButton(onClick = { deleteChatTarget = null }) { Text("Отмена") } }
             )
         }
-        pendingConfirmation?.let { request ->
-            AlertDialog(
-                onDismissRequest = { request.second.complete(false) },
-                title = { Text("Подтверди действие") },
-                text = { Text(request.first) },
-                confirmButton = {
-                    Button(onClick = { request.second.complete(true) }) { Text("Подтвердить") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { request.second.complete(false) }) { Text("Отмена") }
-                }
-            )
-        }
         if (settings) AlertDialog(
             onDismissRequest = { settings = false },
             title = { Text("Настройки Cade") },
@@ -783,37 +810,6 @@ private fun CadeApp(initialPrompt: String = "") {
                     OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API-ключ (если требуется)") }, singleLine = true)
                     Text("Endpoint должен поддерживать /models и /chat/completions. Используй приватный VPN.", style = MaterialTheme.typography.bodySmall)
                     Divider()
-                    Text("Фоновые будильники и таймеры", style = MaterialTheme.typography.titleSmall)
-                    val exactAlarmManager = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
-                    val exactAlarmAllowed = remember(exactAlarmRefresh) {
-                        android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S ||
-                            exactAlarmManager.canScheduleExactAlarms()
-                    }
-                    Text(
-                        if (exactAlarmAllowed) "Точное фоновое срабатывание разрешено."
-                        else "Android пока не разрешил Cade точные будильники и таймеры.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (exactAlarmAllowed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (!exactAlarmAllowed) {
-                        TextButton(onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(
-                                        android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                        android.net.Uri.parse("package:${context.packageName}")
-                                    )
-                                )
-                            }.onFailure {
-                                errorMessage = "Не удалось открыть настройки точных будильников: ${it.message}"
-                            }
-                        }) { Text("Разрешить точное срабатывание") }
-                    }
-                    TextButton(onClick = { exactAlarmRefresh++ }) { Text("Проверить доступ") }
-                    Text(
-                        "После выдачи доступа Cade будет ставить таймеры и будильники в фоне. В момент срабатывания появится уведомление со звуком; приложение Часы открываться не будет.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
                     Divider()
                     Text("Разрешения Android", style = MaterialTheme.typography.titleSmall)
                     Text("Каждое разрешение можно выдать отдельно. Cade не включает доступ без твоего действия.", style = MaterialTheme.typography.bodySmall)
@@ -863,7 +859,7 @@ private fun CadeApp(initialPrompt: String = "") {
             },
             confirmButton = {
                 Button(onClick = {
-                    prefs.edit().putString("endpoint", endpoint.trim().trimEnd('/')).putString("key", apiKey)
+                    prefs.edit().putString("endpoint", endpoint.trim().trimEnd('/')).putString("key", apiKey).putString("model", model)
                         .putBoolean("wake_minimized", wakeWhenMinimized).putBoolean("wake_locked", wakeWhenLocked).apply()
                     settings = false
                     if (wakeWhenMinimized || wakeWhenLocked) {
@@ -882,7 +878,8 @@ private fun CadeApp(initialPrompt: String = "") {
                                     (0 until data.length()).mapNotNull { data.optJSONObject(it)?.optString("id")?.takeIf(String::isNotBlank) }
                                 }
                             }
-                            if (model.isBlank()) model = models.firstOrNull().orEmpty()
+                            if (model.isBlank() || model !in models) model = models.firstOrNull().orEmpty()
+                            prefs.edit().putString("model", model).apply()
                             errorMessage = null
                         } catch (e: Throwable) { errorMessage = e.message ?: "Ошибка подключения" }
                     }
