@@ -52,3 +52,46 @@ def test_invalid_payload_is_rejected():
     with make_client() as client:
         response = client.post("/v1/chat/completions", headers={"Authorization": f"Bearer {TOKEN}"}, json={"model": "test-model"})
         assert response.status_code == 400
+
+def test_memory_sync_requires_token():
+    with make_client() as client:
+        assert client.get("/v1/memory").status_code == 401
+        assert client.put("/v1/memory", json={"conversations": []}).status_code == 401
+        assert client.delete("/v1/memory").status_code == 401
+
+def test_memory_round_trip_and_upsert():
+    with make_client() as client:
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        snapshot = {"conversations": [{
+            "id": "chat-1", "updated_at": 1000,
+            "messages": [
+                {"role": "user", "text": "Remember this"},
+                {"role": "assistant", "text": "I will"},
+                {"role": "system", "text": "must not persist"},
+            ],
+        }]}
+        saved = client.put("/v1/memory", headers=headers, json=snapshot)
+        assert saved.status_code == 200
+        assert saved.json()["stored_conversations"] == 1
+        loaded = client.get("/v1/memory", headers=headers).json()["conversations"]
+        assert loaded[0]["id"] == "chat-1"
+        assert loaded[0]["messages"] == [
+            {"role": "user", "text": "Remember this"},
+            {"role": "assistant", "text": "I will"},
+        ]
+        client.put("/v1/memory", headers=headers, json={"conversations": [{
+            "id": "chat-1", "updated_at": 2000,
+            "messages": [{"role": "assistant", "text": "Updated"}],
+        }]})
+        loaded = client.get("/v1/memory", headers=headers).json()["conversations"]
+        assert len(loaded) == 1 and loaded[0]["messages"][0]["text"] == "Updated"
+
+def test_memory_validation_and_clear():
+    with make_client() as client:
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        assert client.put("/v1/memory", headers=headers, json={"conversations": "no"}).status_code == 400
+        client.put("/v1/memory", headers=headers, json={"conversations": [{
+            "id": "chat-1", "messages": [{"role": "user", "text": "hello"}],
+        }]})
+        assert client.delete("/v1/memory", headers=headers).status_code == 200
+        assert client.get("/v1/memory", headers=headers).json()["conversations"] == []
