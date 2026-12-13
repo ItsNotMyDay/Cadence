@@ -13,21 +13,38 @@ import org.json.JSONArray
 
 private const val REMINDER_PREFS = "cade_local_tools"
 private const val REMINDER_CHANNEL = "cade_reminders"
+private const val ALARM_CHANNEL = "cade_alarms"
 
 object ReminderScheduler {
     fun schedule(context: Context, id: String, title: String, message: String, atMillis: Long) {
+        scheduleInternal(context, id, title, message, atMillis, "reminder", exact = false)
+    }
+
+    fun scheduleExact(context: Context, id: String, title: String, message: String, atMillis: Long, kind: String) {
+        scheduleInternal(context, id, title, message, atMillis, kind, exact = true)
+    }
+
+    private fun scheduleInternal(
+        context: Context, id: String, title: String, message: String,
+        atMillis: Long, kind: String, exact: Boolean
+    ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        if (exact && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+            throw SecurityException("Для точного фонового срабатывания включи для Cade доступ «Будильники и напоминания».")
+        }
         val intent = Intent(context, ReminderReceiver::class.java).apply {
             action = ReminderReceiver.ACTION_FIRE
             putExtra(ReminderReceiver.EXTRA_ID, id)
             putExtra(ReminderReceiver.EXTRA_TITLE, title)
             putExtra(ReminderReceiver.EXTRA_MESSAGE, message)
+            putExtra(ReminderReceiver.EXTRA_KIND, kind)
         }
         val pending = PendingIntent.getBroadcast(
             context, id.hashCode(), intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pending)
+        if (exact) alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pending)
+        else alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pending)
     }
 
     fun cancel(context: Context, id: String) {
@@ -63,8 +80,15 @@ object ReminderScheduler {
         for (i in 0 until reminders.length()) {
             val item = reminders.optJSONObject(i) ?: continue
             val at = item.optLong("at_epoch_ms")
-            if (at > now) schedule(context, item.optString("id"), item.optString("title"),
-                item.optString("message"), at)
+            if (at > now) {
+                val id = item.optString("id")
+                val title = item.optString("title")
+                val message = item.optString("message")
+                if (item.optBoolean("exact", false)) {
+                    runCatching { scheduleExact(context, id, title, message, at, item.optString("kind", "alarm")) }
+                        .onFailure { schedule(context, id, title, message, at) }
+                } else schedule(context, id, title, message, at)
+            }
         }
     }
 
@@ -87,17 +111,35 @@ class ReminderReceiver : BroadcastReceiver() {
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Напоминание Cade" }
         val message = intent.getStringExtra(EXTRA_MESSAGE).orEmpty()
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val kind = intent.getStringExtra(EXTRA_KIND).orEmpty()
+        val isAlarm = kind == "alarm" || kind == "timer"
+        val channelId = if (isAlarm) ALARM_CHANNEL else REMINDER_CHANNEL
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(NotificationChannel(
                 REMINDER_CHANNEL, "Напоминания Cade", NotificationManager.IMPORTANCE_DEFAULT
             ).apply { description = "Локальные напоминания и сроки задач" })
+            if (isAlarm) {
+                manager.createNotificationChannel(NotificationChannel(
+                    ALARM_CHANNEL, "Будильники и таймеры Cade", NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Фоновые будильники и таймеры"
+                    enableVibration(true)
+                    setSound(
+                        android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM),
+                        android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM).build()
+                    )
+                })
+            }
         }
         val openApp = PendingIntent.getActivity(
             context, 0, context.packageManager.getLaunchIntentForPackage(context.packageName),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notification = NotificationCompat.Builder(context, REMINDER_CHANNEL)
+        val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setCategory(if (isAlarm) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(if (isAlarm) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_DEFAULT)
+            .setDefaults(if (isAlarm) NotificationCompat.DEFAULT_VIBRATE else NotificationCompat.DEFAULT_ALL)
             .setContentTitle(title)
             .setContentText(message.ifBlank { "Пора вернуться к запланированному делу." })
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
@@ -117,6 +159,7 @@ class ReminderReceiver : BroadcastReceiver() {
         const val EXTRA_ID = "reminder_id"
         const val EXTRA_TITLE = "reminder_title"
         const val EXTRA_MESSAGE = "reminder_message"
+        const val EXTRA_KIND = "reminder_kind"
     }
 }
 
