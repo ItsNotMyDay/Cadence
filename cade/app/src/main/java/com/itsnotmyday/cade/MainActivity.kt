@@ -510,7 +510,7 @@ private fun CadeApp(initialPrompt: String = "") {
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
                             decorationBox = { inner -> Box { if (input.isEmpty()) Text("Напиши сообщение…"); inner() } }
                         )
-                        IconButton(onClick = {
+                        IconButton(enabled = !busy, onClick = {
                             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
