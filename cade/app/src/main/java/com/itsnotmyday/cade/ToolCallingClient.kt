@@ -27,12 +27,13 @@ object ToolCallingClient {
             history.forEach { put(JSONObject().put("role", it.role).put("content", it.content)) }
         }
 
-        repeat(5) {
+        val executedActions = mutableSetOf<String>()
+        repeat(5) { round ->
             val payload = JSONObject()
                 .put("model", model)
                 .put("messages", turns)
                 .put("tools", AndroidToolRegistry.definitions())
-                .put("tool_choice", forcedToolChoice(history))
+                .put("tool_choice", if (round == 0) forcedToolChoice(history) else "auto")
                 .put("stream", true)
 
             val calls = sortedMapOf<Int, ToolCallBuffer>()
@@ -88,11 +89,20 @@ object ToolCallingClient {
                     .put("function", JSONObject().put("name", call.name).put("arguments", call.arguments.toString())))
                 val result = try {
                     val args = JSONObject(call.arguments.toString())
-                    val confirmation = AndroidToolRegistry.confirmationPrompt(context, call.name, args)
-                    if (confirmation != null && !confirmAction(confirmation)) {
-                        "Пользователь отклонил действие. Никаких изменений не выполнено."
+                    val actionKey = if (call.name == "set_alarm" || call.name == "set_timer") {
+                        call.name
                     } else {
-                        AndroidToolRegistry.execute(context, call.name, args)
+                        call.name + ":" + args.toString()
+                    }
+                    if (!executedActions.add(actionKey)) {
+                        "Это действие уже было обработано в рамках текущего сообщения. Не запускай его повторно; сообщи пользователю результат предыдущего вызова."
+                    } else {
+                        val confirmation = AndroidToolRegistry.confirmationPrompt(context, call.name, args)
+                        if (confirmation != null && !confirmAction(confirmation)) {
+                            "Пользователь отклонил действие. Никаких изменений не выполнено."
+                        } else {
+                            AndroidToolRegistry.execute(context, call.name, args)
+                        }
                     }
                 } catch (e: Exception) {
                     "Ошибка инструмента: ${e.message ?: "неизвестная ошибка"}"
