@@ -127,8 +127,12 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
 
         async def event_stream() -> AsyncIterator[bytes]:
             try:
-                async for chunk in upstream_response.aiter_raw():
-                    yield chunk
+                if upstream_response.is_stream_consumed:
+                    if upstream_response.content:
+                        yield upstream_response.content
+                else:
+                    async for chunk in upstream_response.aiter_raw():
+                        yield chunk
             except httpx.HTTPError:
                 logger.exception("Strata stream interrupted")
                 yield b'data: {"error":{"message":"Upstream stream interrupted"}}\n\n'
