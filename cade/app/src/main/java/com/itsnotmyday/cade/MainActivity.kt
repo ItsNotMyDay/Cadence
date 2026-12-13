@@ -820,6 +820,7 @@ private fun CadeApp(initialPrompt: String = "") {
                         Triple(Manifest.permission.POST_NOTIFICATIONS, "Уведомления", 7103),
                         Triple(Manifest.permission.READ_CONTACTS, "Контакты", 7102),
                         Triple(Manifest.permission.READ_CALENDAR, "Календарь", 7101),
+                        Triple(Manifest.permission.CALL_PHONE, "Телефонные вызовы", 7105),
                         Triple(Manifest.permission.RECORD_AUDIO, "Микрофон", 7104)
                     )
                     permissionRows.forEach { (permission, label, requestCode) ->
