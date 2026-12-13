@@ -43,7 +43,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -613,6 +612,7 @@ private fun CadeApp(initialPrompt: String = "") {
             text = { Text("Будут удалены только переписки из памяти на этом телефоне. Заметки, задачи, напоминания и настройки останутся.") },
             confirmButton = {
                 Button(onClick = {
+                    CadeResponseService.clear(context)
                     CadeMemoryStore.clear(context)
                     historyChats = emptyList()
                     showClearMemoryConfirm = false
@@ -652,6 +652,7 @@ private fun CadeApp(initialPrompt: String = "") {
                                     }
                                 }
                             }
+                            CadeResponseService.clear(context)
                             withContext(Dispatchers.IO) { CadeDataCleaner.clearLocal(context) }
                             endpoint = ""
                             apiKey = ""
