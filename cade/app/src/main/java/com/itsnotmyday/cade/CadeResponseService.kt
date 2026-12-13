@@ -60,7 +60,7 @@ class CadeResponseService : Service() {
             }
             ACTION_CANCEL -> {
                 val requestedConversation = intent.getStringExtra(EXTRA_CONVERSATION_ID)
-                if (requestedConversation.isNullOrBlank() || requestedConversation == activeConversationId) {
+                if (requestedConversation.isNullOrBlank() || activeConversationId == null || requestedConversation == activeConversationId) {
                     cancelRequested = true
                     pendingConfirmation?.complete(false)
                     activeCall?.cancel()
