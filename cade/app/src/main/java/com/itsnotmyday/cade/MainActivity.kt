@@ -79,17 +79,67 @@ private fun loadBackgroundConversation(context: Context, conversationId: String)
 }
 
 class MainActivity : ComponentActivity() {
+    private var pendingVoiceMode by mutableStateOf<String?>(null)
+    private val wakeReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            pendingVoiceMode = intent?.getStringExtra(WakeWordService.EXTRA_WAKE_MODE)
+        }
+    }
+    private var wakeReceiverRegistered = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingVoiceMode = intent.getStringExtra(WakeWordService.EXTRA_WAKE_MODE)
         window.statusBarColor = android.graphics.Color.rgb(17, 18, 24)
         window.navigationBarColor = android.graphics.Color.rgb(17, 18, 24)
-        setContent { CadeApp(intent.getStringExtra(WakeWordService.EXTRA_WAKE_COMMAND).orEmpty()) }
+        setContent {
+            CadeApp(
+                pendingVoiceMode = pendingVoiceMode,
+                onVoiceModeHandled = { pendingVoiceMode = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingVoiceMode = intent.getStringExtra(WakeWordService.EXTRA_WAKE_MODE)
+        getSystemService(android.app.NotificationManager::class.java).cancel(WakeWordService.WAKE_NOTIFICATION_ID)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        getSharedPreferences("cade", Context.MODE_PRIVATE).edit()
+            .putBoolean(WakeWordService.PREF_ACTIVITY_VISIBLE, true).apply()
+        val filter = android.content.IntentFilter(WakeWordService.ACTION_TRIGGER_DICTATION)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(wakeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(wakeReceiver, filter)
+        }
+        wakeReceiverRegistered = true
+        getSystemService(android.app.NotificationManager::class.java).cancel(WakeWordService.WAKE_NOTIFICATION_ID)
+        restartWakeWordServiceIfEnabled(this)
+    }
+
+    override fun onStop() {
+        getSharedPreferences("cade", Context.MODE_PRIVATE).edit()
+            .putBoolean(WakeWordService.PREF_ACTIVITY_VISIBLE, false).apply()
+        if (wakeReceiverRegistered) {
+            runCatching { unregisterReceiver(wakeReceiver) }
+            wakeReceiverRegistered = false
+        }
+        super.onStop()
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CadeApp(initialPrompt: String = "") {
+private fun CadeApp(
+    pendingVoiceMode: String? = null,
+    onVoiceModeHandled: () -> Unit = {}
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val activity = context as ComponentActivity
     val prefs = remember { context.getSharedPreferences("cade", Context.MODE_PRIVATE) }
@@ -195,12 +245,55 @@ private fun CadeApp(initialPrompt: String = "") {
     val tts = remember { TextToSpeech(context) {} }
     DisposableEffect(tts) { onDispose { tts.shutdown() } }
 
+    var pendingCallPermissionPrompt by remember { mutableStateOf<String?>(null) }
+    var approvedCallPermissionPrompt by remember { mutableStateOf<String?>(null) }
+    var pendingCallNeedsContacts by remember { mutableStateOf(true) }
+    val callPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        val prompt = pendingCallPermissionPrompt
+        pendingCallPermissionPrompt = null
+        val phoneGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        val contactsGranted = !pendingCallNeedsContacts ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        if (prompt != null && phoneGranted && contactsGranted) {
+            approvedCallPermissionPrompt = prompt
+        } else if (prompt != null) {
+            errorMessage = "Для звонка нужны разрешения «Телефонные вызовы»" +
+                if (pendingCallNeedsContacts) " и «Контакты»." else "."
+        }
+    }
+
 
     val submitMessage: (String?) -> Unit = submit@{ recognizedText ->
-        if (busy) return@submit
         val sourceText = recognizedText ?: input
         val prompt = sourceText.trim().ifBlank {
             if (pendingImageData != null) "Посмотри на это фото и опиши, что на нём." else ""
+        }
+        if (busy) {
+            if (recognizedText != null && prompt.isNotBlank()) {
+                input = prompt
+                queuedVoiceMessage = prompt
+            }
+            return@submit
+        }
+        val normalizedCallPrompt = prompt.lowercase(Locale("ru")).replace('ё', 'е')
+        val explicitCall = listOf(
+            "позвони", "позвонить", "позвоните", "набери", "набрать", "наберите",
+            "соверши звонок", "сделай звонок", "сделай вызов", "вызови номер", "вызови абонента", "свяжись с"
+        ).any { it in normalizedCallPrompt }
+        val hasDirectNumber = Regex("""(?:\\+?\\d[\\d\\s().-]{5,})""").containsMatchIn(prompt)
+        val needPhonePermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED
+        val needContactsPermission = !hasDirectNumber &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED
+        if (explicitCall && (needPhonePermission || needContactsPermission)) {
+            pendingCallPermissionPrompt = prompt
+            pendingCallNeedsContacts = !hasDirectNumber
+            val permissions = buildList {
+                if (needPhonePermission) add(Manifest.permission.CALL_PHONE)
+                if (needContactsPermission) add(Manifest.permission.READ_CONTACTS)
+            }.toTypedArray()
+            context.stopService(Intent(context, WakeWordService::class.java))
+            callPermissionLauncher.launch(permissions)
+            return@submit
         }
         val attachedImage = pendingImageData
         if (prompt.isBlank() && attachedImage == null) return@submit
@@ -218,7 +311,7 @@ private fun CadeApp(initialPrompt: String = "") {
                 append("Не утверждай, что у тебя нет доступа к календарю, будильникам, таймерам или состоянию батареи: ")
                 append("для календаря используй list_calendar_events, для создания события create_calendar_event, ")
                 append("для будильника set_alarm и таймера set_timer используй системное приложение Часы и проси его пропустить промежуточный экран; для батареи get_device_status. ")
-                append("Для звонка человеку используй call_contact по имени из контактов. Никогда не звони без отдельного подтверждения; при нескольких совпадениях попроси уточнить контакт, а если у него несколько номеров — передай выбранный номер в phone_number. ")
+                append("Если пользователь явно просит позвонить, набрать или вызвать человека либо номер, ОБЯЗАТЕЛЬНО вызови call_contact; не отвечай просто инструкцией и не используй search_contacts вместо звонка. Для имени передай query; для номера, продиктованного пользователем, передай phone_number и оставь query пустым. Никогда не инициируй вызов без отдельного подтверждения; при неоднозначном контакте или нескольких номерах попроси уточнить. ")
                 append("Если инструмент вернул ошибку или запросил разрешение, честно сообщи именно результат. ")
                 append("Текущая дата и время телефона: ")
                 append(java.text.SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm:ss", Locale("ru")).format(java.util.Date()))
@@ -273,8 +366,18 @@ private fun CadeApp(initialPrompt: String = "") {
         }
     }
 
-    LaunchedEffect(initialPrompt) {
-        if (initialPrompt.isNotBlank()) submitMessage(initialPrompt)
+    var queuedVoiceMessage by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(approvedCallPermissionPrompt) {
+        val prompt = approvedCallPermissionPrompt ?: return@LaunchedEffect
+        approvedCallPermissionPrompt = null
+        submitMessage(prompt)
+    }
+    LaunchedEffect(busy, queuedVoiceMessage) {
+        if (!busy) {
+            val queued = queuedVoiceMessage ?: return@LaunchedEffect
+            queuedVoiceMessage = null
+            submitMessage(queued)
+        }
     }
 
     val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
