@@ -13,12 +13,13 @@ Standalone Android client for Cade Gateway, which securely proxies requests to S
 
 Cade exposes native tools to models that support OpenAI-compatible function/tool calling:
 
-- `save_note` / `list_notes`: notes stored locally in Cade's private app storage.
+- `save_note` / `list_notes` / `update_note` / `delete_note` / `search_notes`: full local note CRUD and search in Cade's private app storage.
 - `set_alarm`: opens Android's system alarm UI; the user confirms the alarm.
 - `create_calendar_event`: opens the system calendar event form; the user confirms saving.
 - `search_web`: opens Android's web search provider/browser.
 - `list_apps` / `open_app`: discover and launch installed apps, subject to Android package-visibility rules.
 - `open_settings`: open supported Android settings sections (Wi-Fi, Bluetooth, location, display, sound, date/time, apps, general).
+- Chat photo attachments: select an image from the gallery or take a quick camera photo; images are resized and sent as OpenAI-compatible `image_url` content for vision-capable models.
 - `open_camera`: opens the camera app; capture and saving remain user-controlled.
 - `share_text`: opens Android's share chooser.
 
