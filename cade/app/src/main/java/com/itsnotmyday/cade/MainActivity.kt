@@ -133,7 +133,7 @@ class MainActivity : ComponentActivity() {
         }
         wakeReceiverRegistered = true
         getSystemService(android.app.NotificationManager::class.java).cancel(WakeWordService.WAKE_NOTIFICATION_ID)
-        restartWakeWordServiceIfEnabled(this)
+        if (pendingVoiceMode == null) restartWakeWordServiceIfEnabled(this)
     }
 
     override fun onStop() {
@@ -181,7 +181,7 @@ private fun CadeApp(
             else emptyList()
         )
     }
-    var input by remember { mutableStateOf(initialPrompt) }
+    var input by remember { mutableStateOf("") }
     var pendingImageData by remember { mutableStateOf<String?>(null) }
     val responsePrefs = remember { context.getSharedPreferences(CadeResponseService.PREFS, Context.MODE_PRIVATE) }
     var busy by remember(conversationId) { mutableStateOf(CadeResponseService.isRunning(context, conversationId)) }
@@ -294,7 +294,7 @@ private fun CadeApp(
             "позвони", "позвонить", "позвоните", "набери", "набрать", "наберите",
             "соверши звонок", "сделай звонок", "сделай вызов", "вызови номер", "вызови абонента", "свяжись с"
         ).any { it in normalizedCallPrompt }
-        val hasDirectNumber = Regex("""(?:\\+?\\d[\\d\\s().-]{5,})""").containsMatchIn(prompt)
+        val hasDirectNumber = Regex("""(?:\+?\d[\d\s().-]{5,})""").containsMatchIn(prompt)
         val needPhonePermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED
         val needContactsPermission = !hasDirectNumber &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED
@@ -451,6 +451,11 @@ private fun CadeApp(
         kotlinx.coroutines.delay(300)
         startVoiceCapture()
         onVoiceModeHandled()
+    }
+
+    LaunchedEffect(busy) {
+        if (busy) context.stopService(Intent(context, WakeWordService::class.java))
+        else restartWakeWordServiceIfEnabled(context)
     }
     val wakePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val microphoneGranted = grants[Manifest.permission.RECORD_AUDIO] == true ||
