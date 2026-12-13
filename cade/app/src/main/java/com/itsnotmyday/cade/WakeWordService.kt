@@ -42,16 +42,13 @@ class WakeWordService : Service() {
                 override fun onBeginningOfSpeech() = Unit
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() = scheduleListening(900)
+                override fun onEndOfSpeech() = Unit
                 override fun onError(error: Int) = scheduleListening(1200)
                 override fun onResults(results: android.os.Bundle?) {
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                     if (detectWakeWord(text)) notifyWake(text) else scheduleListening(300)
                 }
-                override fun onPartialResults(partialResults: android.os.Bundle?) {
-                    val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                    if (detectWakeWord(text)) notifyWake(text)
-                }
+                override fun onPartialResults(partialResults: android.os.Bundle?) = Unit
                 override fun onEvent(eventType: Int, params: android.os.Bundle?) = Unit
             })
         }
