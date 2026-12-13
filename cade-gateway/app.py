@@ -189,6 +189,10 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     async def clear_memory() -> dict[str, str]:
         with app.state.memory_db:
             app.state.memory_db.execute("DELETE FROM conversations")
+        # Reclaim free pages and truncate the WAL so a full wipe also shrinks
+        # the local database file on the PC.
+        app.state.memory_db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        app.state.memory_db.execute("VACUUM")
         return {"status": "ok"}
 
     @app.post("/v1/chat/completions", dependencies=[Depends(require_token)])
