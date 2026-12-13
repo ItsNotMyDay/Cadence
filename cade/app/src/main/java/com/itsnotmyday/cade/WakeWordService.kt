@@ -13,7 +13,6 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import java.text.Normalizer
 import java.util.Locale
 
 class WakeWordService : Service() {
@@ -43,11 +42,11 @@ class WakeWordService : Service() {
                 override fun onBeginningOfSpeech() = Unit
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() = scheduleListening(350)
-                override fun onError(error: Int) = scheduleListening(900)
+                override fun onEndOfSpeech() = scheduleListening(900)
+                override fun onError(error: Int) = scheduleListening(1200)
                 override fun onResults(results: android.os.Bundle?) {
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                    if (detectWakeWord(text)) notifyWake(text) else scheduleListening(250)
+                    if (detectWakeWord(text)) notifyWake(text) else scheduleListening(300)
                 }
                 override fun onPartialResults(partialResults: android.os.Bundle?) {
                     val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
@@ -80,12 +79,14 @@ class WakeWordService : Service() {
         runCatching { speech.startListening(intent) }.onFailure { scheduleListening(1500) }
     }
 
+    private fun normalize(raw: String): String = raw.lowercase(Locale("ru", "RU"))
+        .replace('ё', 'е')
+        .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
     private fun detectWakeWord(raw: String): Boolean {
-        val normalized = Normalizer.normalize(raw.lowercase(Locale("ru", "RU")).replace('ё', 'е'), Normalizer.Form.NFD)
-            .replace(Regex("\\p{Mn}+"), "")
-            .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+        val normalized = normalize(raw)
         return normalized.contains("привет кейд") || normalized.contains("привет кэйд") ||
             normalized.contains("эй кейд") || normalized.contains("эй кэйд")
     }
@@ -93,8 +94,8 @@ class WakeWordService : Service() {
     private fun notifyWake(raw: String) {
         if (handlingWake) return
         handlingWake = true
-        val normalized = raw.replace('ё', 'е')
-        val command = normalized.replace(Regex("(?i).*?(привет|эй)\\s*[кк]?[еэ]й?д[,: ]*"), "").trim()
+        val normalized = normalize(raw)
+        val command = normalized.replace(Regex("^(.*?)(привет|эй)\\s*[кк]?[еэ]й?д\\s*"), "").trim()
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_WAKE_COMMAND, command)
