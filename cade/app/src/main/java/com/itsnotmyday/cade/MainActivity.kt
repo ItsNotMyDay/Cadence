@@ -19,6 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -146,6 +148,7 @@ private fun CadeApp(initialPrompt: String = "") {
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFB7A7FF), background = Color(0xFF111218), surface = Color(0xFF1B1D26))) {
         Scaffold(
+            modifier = Modifier.imePadding(),
             topBar = {
                 TopAppBar(
                     title = { Column { Text("Cade"); Text(model.ifBlank { "Подключи модель" }, style = MaterialTheme.typography.labelSmall) } },
@@ -170,7 +173,10 @@ private fun CadeApp(initialPrompt: String = "") {
                 )
             },
             bottomBar = {
-                Surface(tonalElevation = 4.dp) {
+                Surface(
+                    modifier = Modifier.navigationBarsPadding(),
+                    tonalElevation = 4.dp
+                ) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         if (pendingImageData != null) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -444,7 +450,12 @@ private fun CadeApp(initialPrompt: String = "") {
             onDismissRequest = { settings = false },
             title = { Text("Настройки Cade") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.65f).dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text("Память Cade", style = MaterialTheme.typography.titleSmall)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
