@@ -18,12 +18,18 @@ import java.util.Locale
 
 class WakeWordService : Service() {
     companion object {
-        const val EXTRA_WAKE_COMMAND = "cade_wake_command"
+        const val EXTRA_WAKE_MODE = "cade_wake_mode"
+        const val ACTION_TRIGGER_DICTATION = "com.itsnotmyday.cade.TRIGGER_DICTATION"
+        const val PREF_ACTIVITY_VISIBLE = "activity_visible"
+        const val PREFS = "cade"
+        const val MODE_NEW_CHAT_AND_DICTATE = "new_chat_and_dictate"
+        const val MODE_DICTATE_CURRENT_CHAT = "dictate_current_chat"
+        const val WAKE_NOTIFICATION_ID = 42
+
         private const val TAG = "CadeWakeWord"
         private const val CHANNEL_ID = "cade_voice"
         private const val WAKE_CHANNEL_ID = "cade_voice_wake_events"
         private const val FOREGROUND_ID = 41
-        private const val WAKE_ID = 42
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -34,8 +40,7 @@ class WakeWordService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannels()
-        startForeground(FOREGROUND_ID, buildNotification("Скажите «Привет, Кэйд»"))
-
+        startForeground(FOREGROUND_ID, buildNotification("Слушаю «Привет, Кэйд» и «Кэйд»"))
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             showWakeNotification("Распознавание речи недоступно", "Проверь, что на телефоне установлен сервис распознавания речи.")
             stopSelf()
@@ -56,17 +61,14 @@ class WakeWordService : Service() {
                         showWakeNotification("Нет доступа к микрофону", "Разреши Cade использовать микрофон и снова включи голосовой режим.")
                         stopSelf()
                     } else {
-                        val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1800L else 700L
+                        val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1800L else 500L
                         scheduleListening(delay)
                     }
                 }
 
                 override fun onResults(results: android.os.Bundle?) {
-                    val text = results
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        .orEmpty()
-                    if (detectWakeWord(text)) notifyWake(text) else scheduleListening(250)
+                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    modeForWakeWord(text)?.let { dispatchWake(it) } ?: scheduleListening(250)
                 }
 
                 override fun onPartialResults(partialResults: android.os.Bundle?) {
@@ -74,9 +76,7 @@ class WakeWordService : Service() {
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
                         .orEmpty()
-                    // Wait for at least one word after the wake phrase before firing,
-                    // so the command is not cut off while the user is still speaking.
-                    if (detectWakeWord(text) && extractCommand(text).isNotBlank()) notifyWake(text)
+                    modeForWakeWord(text)?.let { dispatchWake(it) }
                 }
 
                 override fun onEvent(eventType: Int, params: android.os.Bundle?) = Unit
@@ -117,27 +117,46 @@ class WakeWordService : Service() {
         .replace(Regex("\\s+"), " ")
         .trim()
 
-    private fun detectWakeWord(raw: String): Boolean {
+    private fun modeForWakeWord(raw: String): String? {
         val normalized = normalize(raw)
-        return Regex("\\b(привет|эй)\\s+(к[еэ]йд|кейт|кед)\\b").containsMatchIn(normalized)
+        val newChat = Regex("\\bпривет\\s+(?:к[еэ]йд|кейт|кед)\\b").containsMatchIn(normalized)
+        if (newChat) return MODE_NEW_CHAT_AND_DICTATE
+
+        val appVisible = getSharedPreferences(PREFS, MODE_PRIVATE)
+            .getBoolean(PREF_ACTIVITY_VISIBLE, false)
+        val shortWake = Regex("^(?:к[еэ]йд|кейт|кед)$").matches(normalized)
+        return if (appVisible && shortWake) MODE_DICTATE_CURRENT_CHAT else null
     }
 
-    private fun extractCommand(raw: String): String {
-        val normalized = normalize(raw)
-        val match = Regex("\\b(?:привет|эй)\\s+(?:к[еэ]йд|кейт|кед)\\b").find(normalized)
-        return if (match == null) "" else normalized.substring(match.range.last + 1).trim()
-    }
-
-    private fun notifyWake(raw: String) {
+    private fun dispatchWake(mode: String) {
         if (handlingWake) return
         handlingWake = true
         handler.removeCallbacksAndMessages(null)
         recognizer?.cancel()
 
-        val command = extractCommand(raw)
+        val appVisible = getSharedPreferences(PREFS, MODE_PRIVATE)
+            .getBoolean(PREF_ACTIVITY_VISIBLE, false)
+        if (appVisible) {
+            sendBroadcast(
+                Intent(ACTION_TRIGGER_DICTATION)
+                    .setPackage(packageName)
+                    .putExtra(EXTRA_WAKE_MODE, mode)
+            )
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+
+        // A short "Кэйд" is only meaningful in an already open chat.
+        if (mode != MODE_NEW_CHAT_AND_DICTATE) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+
         val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_WAKE_COMMAND, command)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_WAKE_MODE, MODE_NEW_CHAT_AND_DICTATE)
         }
         val pending = PendingIntent.getActivity(
             this, 7, openIntent,
@@ -146,20 +165,20 @@ class WakeWordService : Service() {
         val notification = Notification.Builder(this, WAKE_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("Кэйд услышал вас")
-            .setContentText(
-                if (command.isBlank()) "Нажмите, чтобы открыть Cade и продолжить разговор."
-                else command.take(90)
-            )
-            .setStyle(Notification.BigTextStyle().bigText(
-                if (command.isBlank()) "Голосовой активатор сработал. Нажмите, чтобы открыть Cade."
-                else "Распознано: $command"
-            ))
+            .setContentText("Открываю новый чат и включаю диктовку.")
+            .setStyle(Notification.BigTextStyle().bigText("Нажмите, чтобы открыть новый чат и сразу начать диктовать запрос."))
             .setContentIntent(pending)
             .setAutoCancel(true)
             .setCategory(Notification.CATEGORY_REMINDER)
             .setPriority(Notification.PRIORITY_HIGH)
             .build()
-        getSystemService(NotificationManager::class.java).notify(WAKE_ID, notification)
+        getSystemService(NotificationManager::class.java).notify(WAKE_NOTIFICATION_ID, notification)
+
+        // Android may block background activity launches on some versions and devices.
+        // Keep the high-priority notification as the guaranteed user-tap fallback.
+        runCatching { startActivity(openIntent) }
+            .onFailure { Log.w(TAG, "Android blocked direct wake activity launch; notification remains available.", it) }
+
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -178,7 +197,7 @@ class WakeWordService : Service() {
             .setAutoCancel(true)
             .setPriority(Notification.PRIORITY_HIGH)
             .build()
-        getSystemService(NotificationManager::class.java).notify(WAKE_ID, notification)
+        getSystemService(NotificationManager::class.java).notify(WAKE_NOTIFICATION_ID, notification)
     }
 
     private fun buildNotification(message: String): Notification {
@@ -188,7 +207,7 @@ class WakeWordService : Service() {
         )
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Cade активен")
+            .setContentTitle("Cade слушает")
             .setContentText(message)
             .setContentIntent(open)
             .setOngoing(true)
@@ -201,12 +220,12 @@ class WakeWordService : Service() {
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "Голосовой режим Cade", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Показывает, что Cade ждёт ключевую фразу."
+                    description = "Показывает, что Cade постоянно ждёт ключевую фразу."
                 }
             )
             manager.createNotificationChannel(
                 NotificationChannel(WAKE_CHANNEL_ID, "Активация Cade", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "Заметное уведомление при распознавании фразы «Привет, Кэйд»."
+                    description = "Уведомление при распознавании фразы «Привет, Кэйд»."
                     enableVibration(true)
                 }
             )
