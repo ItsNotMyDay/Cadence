@@ -2,7 +2,6 @@ package com.itsnotmyday.cade
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,7 +9,6 @@ import android.database.Cursor
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
-import android.os.Build
 import android.provider.CalendarContract
 import android.provider.AlarmClock
 import android.provider.ContactsContract
@@ -19,9 +17,7 @@ import android.text.format.DateFormat
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Calendar
 import java.util.Date
-import java.util.UUID
 
 /**
  * Local Android capabilities exposed to Cade. Each action is deliberately
