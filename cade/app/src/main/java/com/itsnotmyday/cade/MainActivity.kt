@@ -78,6 +78,8 @@ private fun CadeApp(initialPrompt: String = "") {
     var memorySyncEnabled by remember { mutableStateOf(prefs.getBoolean("memory_sync_enabled", false)) }
     var showSyncConsent by remember { mutableStateOf(false) }
     var showClearRemoteMemoryConfirm by remember { mutableStateOf(false) }
+    var showFullWipeConfirm by remember { mutableStateOf(false) }
+    var deleteRemoteOnFullWipe by remember { mutableStateOf(false) }
     var memorySyncStatus by remember { mutableStateOf("Синхронизация не настроена") }
     var incognito by remember { mutableStateOf(false) }
     var conversationId by remember { mutableStateOf(prefs.getString("active_conversation_id", null) ?: UUID.randomUUID().toString()) }
@@ -356,8 +358,8 @@ private fun CadeApp(initialPrompt: String = "") {
         )
         if (showClearMemoryConfirm) AlertDialog(
             onDismissRequest = { showClearMemoryConfirm = false },
-            title = { Text("Удалить всю память?") },
-            text = { Text("Все сохранённые на этом телефоне переписки, используемые памятью, будут удалены без возможности восстановления.") },
+            title = { Text("Удалить всю локальную память?") },
+            text = { Text("Будут удалены только переписки из памяти на этом телефоне. Заметки, задачи, напоминания и настройки останутся.") },
             confirmButton = {
                 Button(onClick = {
                     CadeMemoryStore.clear(context)
@@ -367,6 +369,63 @@ private fun CadeApp(initialPrompt: String = "") {
                 }) { Text("Удалить") }
             },
             dismissButton = { TextButton(onClick = { showClearMemoryConfirm = false }) { Text("Отмена") } }
+        )
+        if (showFullWipeConfirm) AlertDialog(
+            onDismissRequest = { showFullWipeConfirm = false },
+            title = { Text("Полностью очистить Cade?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("С телефона будут удалены все данные Cade: переписки и память, заметки, задачи, напоминания, настройки подключения и токен. Все запланированные напоминания Cade будут отменены. Личные фотографии, контакты, календарь и системные будильники не затрагиваются.")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = deleteRemoteOnFullWipe, onCheckedChange = { deleteRemoteOnFullWipe = it })
+                        Text("Также удалить синхронизированную память с компьютера")
+                    }
+                    Text("Для удаления копии на компьютере потребуется доступный Gateway и HTTPS-адрес Tailscale. Если удаление на компьютере не удастся, локальные данные останутся нетронутыми.", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showFullWipeConfirm = false
+                    scope.launch {
+                        try {
+                            if (deleteRemoteOnFullWipe) {
+                                withContext(Dispatchers.IO) {
+                                    val base = endpoint.trim().trimEnd('/')
+                                    if (!base.startsWith("https://", ignoreCase = true)) error("Для удаления копии на компьютере нужен HTTPS-адрес Tailscale.")
+                                    if (apiKey.isBlank()) error("Не указан токен Gateway.")
+                                    val request = Request.Builder().url("$base/memory")
+                                        .header("Authorization", "Bearer $apiKey").delete().build()
+                                    client.newCall(request).execute().use { response ->
+                                        if (!response.isSuccessful) error("Gateway вернул HTTP ${response.code}")
+                                    }
+                                }
+                            }
+                            withContext(Dispatchers.IO) { CadeDataCleaner.clearLocal(context) }
+                            endpoint = ""
+                            apiKey = ""
+                            model = ""
+                            models = emptyList()
+                            memoryEnabled = false
+                            memorySyncEnabled = false
+                            wakeWhenMinimized = false
+                            wakeWhenLocked = false
+                            incognito = false
+                            messages = emptyList()
+                            input = ""
+                            pendingImageData = null
+                            conversationId = UUID.randomUUID().toString()
+                            memorySyncStatus = "Данные Cade полностью очищены"
+                            voiceStatus = "Голосовой вызов выключен"
+                            settings = false
+                            showMemoryConsent = true
+                            errorMessage = null
+                        } catch (e: Throwable) {
+                            errorMessage = "Очистка не завершена: ${e.message ?: "ошибка соединения"}. Локальные данные сохранены."
+                        }
+                    }
+                }) { Text("Удалить всё") }
+            },
+            dismissButton = { TextButton(onClick = { showFullWipeConfirm = false }) { Text("Отмена") } }
         )
         pendingConfirmation?.let { request ->
             AlertDialog(
@@ -451,6 +510,7 @@ private fun CadeApp(initialPrompt: String = "") {
                     ) { Text("Синхронизировать сейчас") }
                     Text("Синхронизация двусторонняя: более новая версия чата сохраняется. Требуется настроенный Gateway и HTTPS-адрес Tailscale.", style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { showClearMemoryConfirm = true }) { Text("Удалить всю локальную память") }
+                    TextButton(onClick = { deleteRemoteOnFullWipe = memorySyncEnabled; showFullWipeConfirm = true }) { Text("Полностью очистить все данные Cade") }
                     Divider()
                     Text("Подключение к Strata", style = MaterialTheme.typography.titleSmall)
                     OutlinedTextField(endpoint, { endpoint = it }, label = { Text("API URL, например https://pc.tailnet.ts.net/v1") }, singleLine = true)
