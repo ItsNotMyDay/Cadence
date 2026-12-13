@@ -1,6 +1,7 @@
 package com.itsnotmyday.cade
 
 import android.os.Bundle
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -44,7 +45,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun CadeApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val prefs = remember { context.getSharedPreferences("cade", MODE_PRIVATE) }
+    val prefs = remember { context.getSharedPreferences("cade", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     val client = remember { OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build() }
     var endpoint by remember { mutableStateOf(prefs.getString("endpoint", "") ?: "") }
@@ -54,7 +55,7 @@ private fun CadeApp() {
     var messages by remember { mutableStateOf(listOf<ChatMessage>()) }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
     var settings by remember { mutableStateOf(endpoint.isBlank()) }
     var menu by remember { mutableStateOf(false) }
 
@@ -87,11 +88,11 @@ private fun CadeApp() {
                             val history = messages + ChatMessage("user", prompt)
                             messages = history + ChatMessage("assistant", "")
                             busy = true
-                            error = null
+                            errorMessage = null
                             scope.launch {
                                 try {
                                     withContext(Dispatchers.IO) {
-                                        val msgJson = JSONArray().apply { history.forEach { put(JSONObject().put("role", it.role).put("content", it.text)) }; put(JSONObject().put("role", "user").put("content", prompt)) }
+                                        val msgJson = JSONArray().apply { history.forEach { put(JSONObject().put("role", it.role).put("content", it.text)) } }
                                         val payload = JSONObject().put("model", model).put("messages", msgJson).put("stream", true)
                                         val request = Request.Builder().url(endpoint.trimEnd('/') + "/chat/completions")
                                             .header("Authorization", "Bearer " + apiKey)
@@ -105,19 +106,19 @@ private fun CadeApp() {
                                                 if (!line.startsWith("data:")) continue
                                                 val data = line.removePrefix("data:").trim()
                                                 if (data == "[DONE]") break
-                                                runCatching {
-                                                    val delta = JSONObject(data).getJSONArray("choices").optJSONObject(0)?.optJSONObject("delta")?.optString("content").orEmpty()
-                                                    if (delta.isNotEmpty()) withContext(Dispatchers.Main) {
-                                                        val copy = messages.toMutableList()
-                                                        val last = copy.last()
-                                                        copy[copy.lastIndex] = last.copy(text = last.text + delta)
-                                                        messages = copy
-                                                    }
+                                                val delta = runCatching {
+                                                    JSONObject(data).getJSONArray("choices").optJSONObject(0)?.optJSONObject("delta")?.optString("content").orEmpty()
+                                                }.getOrDefault("")
+                                                if (delta.isNotEmpty()) withContext(Dispatchers.Main) {
+                                                    val copy = messages.toMutableList()
+                                                    val last = copy.last()
+                                                    copy[copy.lastIndex] = last.copy(text = last.text + delta)
+                                                    messages = copy
                                                 }
                                             }
                                         }
                                     }
-                                } catch (e: Throwable) { error = e.message ?: "Ошибка подключения" }
+                                } catch (e: Throwable) { errorMessage = e.message ?: "Ошибка подключения" }
                                 busy = false
                             }
                         }) { Icon(Icons.Default.Send, contentDescription = "Отправить") }
@@ -141,7 +142,7 @@ private fun CadeApp() {
                         }
                     }
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp)) }
+                errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp)) }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         }
