@@ -9,6 +9,22 @@ Standalone Android client for Cade Gateway, which securely proxies requests to S
 - Optional foreground wake phrase listener for «Привет, Кэйд» while the app is minimized or the screen is locked.
 - Wake phrase detection opens a notification; any words spoken after the wake phrase are passed into the chat input when Android opens the app.
 
+## Native Android tools
+
+Cade exposes native tools to models that support OpenAI-compatible function/tool calling:
+
+- `save_note` / `list_notes`: notes stored locally in Cade's private app storage.
+- `set_alarm`: opens Android's system alarm UI; the user confirms the alarm.
+- `create_calendar_event`: opens the system calendar event form; the user confirms saving.
+- `search_web`: opens Android's web search provider/browser.
+- `open_app`: launches an installed app by package name, subject to Android package-visibility rules.
+- `open_camera`: opens the camera app; capture and saving remain user-controlled.
+- `share_text`: opens Android's share chooser.
+
+The assistant can invoke multiple tools in sequence, then continue its response with the results. Tool execution is capped at five rounds per user message. Cade does not silently send messages, grant permissions, create calendar entries without confirmation, or bypass Android security. Notes are currently local to this installation and are not synced to Gateway/Strata.
+
+Tool support depends on the selected model and the OpenAI-compatible server accepting the `tools` field and streaming `tool_calls`. Models without function-calling support may return an API error rather than executing tools.
+
 ## Voice mode notes
 Enable one or both wake modes in Settings. Android asks for microphone and notification permissions. Start the listener while Cade is visible; Android restricts starting microphone foreground services from the background. The service displays an ongoing notification while listening.
 
