@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.provider.AlarmClock
 import android.provider.CalendarContract
-import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -20,6 +19,12 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{"title":{"type":"string"},"content":{"type":"string"}},"required":["title","content"]}"""))
         put(tool("list_notes", "Показать сохранённые локальные заметки Cade.",
             """{"type":"object","properties":{} }"""))
+        put(tool("update_note", "Изменить заголовок и/или текст существующей заметки по ID.",
+            """{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string"},"content":{"type":"string"}},"required":["id"]}"""))
+        put(tool("delete_note", "Удалить локальную заметку по ID.",
+            """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
+        put(tool("search_notes", "Найти локальные заметки по словам в заголовке или тексте.",
+            """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
         put(tool("set_alarm", "Открыть системный экран создания будильника с указанным временем.",
             """{"type":"object","properties":{"hour":{"type":"integer","minimum":0,"maximum":23},"minute":{"type":"integer","minimum":0,"maximum":59},"label":{"type":"string"}},"required":["hour","minute"]}"""))
         put(tool("create_calendar_event", "Открыть системный календарь для подтверждения создания события.",
@@ -48,6 +53,9 @@ object AndroidToolRegistry {
             when (name) {
                 "save_note" -> saveNote(context, args)
                 "list_notes" -> listNotes(context)
+                "update_note" -> updateNote(context, args)
+                "delete_note" -> deleteNote(context, args)
+                "search_notes" -> searchNotes(context, args)
                 "set_alarm" -> setAlarm(context, args)
                 "create_calendar_event" -> createCalendarEvent(context, args)
                 "search_web" -> searchWeb(context, args)
@@ -84,6 +92,48 @@ object AndroidToolRegistry {
         }
     }
 
+    private fun updateNote(context: Context, args: JSONObject): String {
+        val id = args.getString("id")
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val notes = JSONArray(prefs.getString("notes", "[]"))
+        for (i in 0 until notes.length()) {
+            val note = notes.getJSONObject(i)
+            if (note.optString("id") == id) {
+                if (args.has("title")) note.put("title", args.getString("title").trim())
+                if (args.has("content")) note.put("content", args.getString("content").trim())
+                note.put("updated_at", System.currentTimeMillis().toString())
+                prefs.edit().putString("notes", notes.toString()).apply()
+                return "Заметка «${note.optString("title")}» обновлена."
+            }
+        }
+        return "Заметка с ID $id не найдена."
+    }
+
+    private fun deleteNote(context: Context, args: JSONObject): String {
+        val id = args.getString("id")
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val old = JSONArray(prefs.getString("notes", "[]"))
+        val updated = JSONArray()
+        var deletedTitle: String? = null
+        for (i in 0 until old.length()) {
+            val note = old.getJSONObject(i)
+            if (note.optString("id") == id) deletedTitle = note.optString("title") else updated.put(note)
+        }
+        if (deletedTitle == null) return "Заметка с ID $id не найдена."
+        prefs.edit().putString("notes", updated.toString()).apply()
+        return "Заметка «$deletedTitle» удалена."
+    }
+
+    private fun searchNotes(context: Context, args: JSONObject): String {
+        val query = args.getString("query").trim()
+        require(query.isNotBlank()) { "Поисковый запрос пуст." }
+        val notes = JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("notes", "[]"))
+        val matches = (0 until notes.length()).map { notes.getJSONObject(it) }.filter {
+            it.optString("title").contains(query, ignoreCase = true) || it.optString("content").contains(query, ignoreCase = true)
+        }
+        if (matches.isEmpty()) return "По запросу «$query» заметок не найдено."
+        return matches.joinToString("\n\n") { "ID: ${it.optString("id")}\n${it.optString("title")}\n${it.optString("content")}" }
+    }
     private fun setAlarm(context: Context, args: JSONObject): String {
         val hour = args.getInt("hour")
         val minute = args.getInt("minute")
