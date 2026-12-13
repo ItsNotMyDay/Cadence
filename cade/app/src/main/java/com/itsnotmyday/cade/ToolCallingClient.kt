@@ -10,7 +10,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class CadeChatTurn(val role: String, val content: String)
+data class CadeChatTurn(val role: String, val content: Any)
 
 object ToolCallingClient {
     suspend fun complete(
