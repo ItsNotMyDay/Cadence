@@ -228,7 +228,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
                         yield chunk
             except httpx.HTTPError:
                 logger.exception("Strata stream interrupted")
-                yield b'data: {"error":{"message":"Upstream stream interrupted"}}\\n\\n'
+                yield b'data: {"error":{"message":"Upstream stream interrupted"}}\n\n'
             finally:
                 await upstream_response.aclose()
 
