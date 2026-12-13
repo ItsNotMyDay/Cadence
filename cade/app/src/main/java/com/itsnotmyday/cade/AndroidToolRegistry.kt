@@ -70,7 +70,7 @@ object AndroidToolRegistry {
         put(tool("search_contacts", "Найти контакты по имени и показать доступные номера. Требуется отдельное разрешение Android на чтение контактов.",
             """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
         put(tool("call_contact", "Позвонить контакту по имени. Сначала найди один однозначный номер, покажи пользователю контакт и номер в отдельном подтверждении, затем при необходимости запроси разрешение Android на звонки. Если найдено несколько контактов или номеров, не звони — попроси уточнить.",
-            """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
+            """{"type":"object","properties":{"query":{"type":"string"},"phone_number":{"type":"string","description":"Optional exact phone number selected from the contact's matching numbers."}},"required":["query"]}"""))
         put(tool("get_device_status", "Показать уровень батареи, зарядку и тип сетевого подключения без чтения личных данных.",
             """{"type":"object","properties":{} }"""))
         put(tool("search_web", "Выполнить поиск в интернете через выбранный пользователем браузер.",
@@ -122,8 +122,11 @@ object AndroidToolRegistry {
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
                 val query = args.optString("query").trim()
                 if (query.isBlank()) return null
-                val candidates = findContactPhoneCandidates(context, query)
-                val unique = candidates.distinctBy { it.contactId to it.number }
+                val allCandidates = findContactPhoneCandidates(context, query)
+                val requestedNumber = args.optString("phone_number").trim()
+                val unique = (if (requestedNumber.isBlank()) allCandidates else
+                    allCandidates.filter { normalizePhoneNumber(it.number) == normalizePhoneNumber(requestedNumber) })
+                    .distinctBy { it.contactId to it.number }
                 val matchingContacts = unique.distinctBy { it.contactId }
                 if (matchingContacts.size != 1 || unique.size != 1) return null
                 val candidate = unique.single()
@@ -555,13 +558,22 @@ object AndroidToolRegistry {
         return candidates.distinctBy { it.contactId to it.number }
     }
 
+    private fun normalizePhoneNumber(number: String): String = number.filter { it.isDigit() }
+
     private fun callContact(context: Context, args: JSONObject): String {
         ensurePermission(context, Manifest.permission.READ_CONTACTS, REQUEST_READ_CONTACTS, "чтение контактов")?.let { return it }
         val query = args.optString("query").trim()
         require(query.isNotBlank()) { "Укажи имя контакта, которому нужно позвонить." }
 
-        val candidates = findContactPhoneCandidates(context, query)
-        if (candidates.isEmpty()) return "Не нашёл в контактах номер для «$query». Ничего не набирал."
+        val allCandidates = findContactPhoneCandidates(context, query)
+        if (allCandidates.isEmpty()) return "Не нашёл в контактах номер для «$query». Ничего не набирал."
+        val requestedNumber = args.optString("phone_number").trim()
+        val candidates = if (requestedNumber.isBlank()) allCandidates else {
+            allCandidates.filter { normalizePhoneNumber(it.number) == normalizePhoneNumber(requestedNumber) }
+        }
+        if (candidates.isEmpty()) {
+            return "Номер «$requestedNumber» не найден у контакта «$query». Звонок не выполнялся."
+        }
 
         val contacts = candidates.distinctBy { it.contactId }
         if (contacts.size > 1) {
