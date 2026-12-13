@@ -13,7 +13,6 @@ import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.text.format.DateFormat
-import android.widget.Toast
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
@@ -246,7 +245,7 @@ object AndroidToolRegistry {
                     if (location.isNotBlank()) " — $location" else ""
             }
         }
-        return if (rows.isEmpty()) "За выбранный период событий не найдено." else rows.joinToString("\\n")
+        return if (rows.isEmpty()) "За выбранный период событий не найдено." else rows.joinToString("\n")
     }
 
     private fun searchContacts(context: Context, args: JSONObject): String {
