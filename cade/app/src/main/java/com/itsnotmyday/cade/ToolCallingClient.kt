@@ -13,10 +13,6 @@ import org.json.JSONObject
 data class CadeChatTurn(val role: String, val content: String)
 
 object ToolCallingClient {
-    /**
-     * Streams assistant text and transparently executes native Android tools.
-     * Tool calls are capped per user turn to avoid accidental infinite loops.
-     */
     suspend fun complete(
         context: Context,
         client: OkHttpClient,
@@ -26,14 +22,14 @@ object ToolCallingClient {
         history: List<CadeChatTurn>,
         onDelta: suspend (String) -> Unit
     ) {
-        val turns = history.toMutableList()
+        val turns = JSONArray().apply {
+            history.forEach { put(JSONObject().put("role", it.role).put("content", it.content)) }
+        }
+
         repeat(5) {
-            val messages = JSONArray().apply {
-                turns.forEach { turn -> put(JSONObject().put("role", turn.role).put("content", turn.content)) }
-            }
             val payload = JSONObject()
                 .put("model", model)
-                .put("messages", messages)
+                .put("messages", turns)
                 .put("tools", AndroidToolRegistry.definitions())
                 .put("tool_choice", "auto")
                 .put("stream", true)
@@ -81,7 +77,7 @@ object ToolCallingClient {
 
             if (calls.isEmpty()) return
             val toolCalls = JSONArray()
-            turns.add(CadeChatTurn("assistant", assistantText))
+            val results = mutableListOf<Pair<String, String>>()
             calls.values.forEachIndexed { index, call ->
                 if (call.name.isBlank()) return@forEachIndexed
                 val id = call.id.ifBlank { "cade_tool_$index" }
@@ -92,18 +88,18 @@ object ToolCallingClient {
                 val result = runCatching {
                     AndroidToolRegistry.execute(context, call.name, JSONObject(call.arguments.toString()))
                 }.getOrElse { "Ошибка инструмента: ${it.message ?: "неизвестная ошибка"}" }
-                turns.add(CadeChatTurn("tool", resultWithId(id, result)))
+                results.add(id to result)
             }
-            // Replace the assistant turn with the OpenAI tool-call message. This
-            // format is understood by OpenAI-compatible servers that support tools.
-            turns.removeAt(turns.lastIndex - calls.size)
-            turns.add(CadeChatTurn("assistant", JSONObject().put("tool_calls", toolCalls).toString()))
+            turns.put(JSONObject()
+                .put("role", "assistant")
+                .put("content", assistantText.ifBlank { JSONObject.NULL })
+                .put("tool_calls", toolCalls))
+            results.forEach { (id, result) ->
+                turns.put(JSONObject().put("role", "tool").put("tool_call_id", id).put("content", result))
+            }
         }
         error("Модель превысила лимит последовательных вызовов инструментов.")
     }
-
-    private fun resultWithId(id: String, result: String): String =
-        JSONObject().put("_tool_call_id", id).put("result", result).toString()
 
     private class ToolCallBuffer {
         var id: String = ""
