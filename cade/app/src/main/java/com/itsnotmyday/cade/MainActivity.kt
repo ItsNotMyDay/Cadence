@@ -274,17 +274,20 @@ private fun CadeApp(
     var pendingCallPermissionPrompt by remember { mutableStateOf<String?>(null) }
     var approvedCallPermissionPrompt by remember { mutableStateOf<String?>(null) }
     var pendingCallNeedsContacts by remember { mutableStateOf(true) }
+    var pendingCallNeedsNotifications by remember { mutableStateOf(false) }
     val callPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val prompt = pendingCallPermissionPrompt
         pendingCallPermissionPrompt = null
         val phoneGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
         val contactsGranted = !pendingCallNeedsContacts ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-        if (prompt != null && phoneGranted && contactsGranted) {
+        val notificationsGranted = !pendingCallNeedsNotifications ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (prompt != null && phoneGranted && contactsGranted && notificationsGranted) {
             approvedCallPermissionPrompt = prompt
         } else if (prompt != null) {
-            errorMessage = "Для звонка нужны разрешения «Телефонные вызовы»" +
-                if (pendingCallNeedsContacts) " и «Контакты»." else "."
+            errorMessage = "Для звонка нужны разрешения: телефонные вызовы, подтверждение в уведомлениях" +
+                if (pendingCallNeedsContacts) " и контакты." else "."
         }
     }
 
@@ -310,12 +313,15 @@ private fun CadeApp(
         val needPhonePermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED
         val needContactsPermission = !hasDirectNumber &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED
-        if (explicitCall && (needPhonePermission || needContactsPermission)) {
+        val needNotificationPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        if (explicitCall && (needPhonePermission || needContactsPermission || needNotificationPermission)) {
             pendingCallPermissionPrompt = prompt
             pendingCallNeedsContacts = !hasDirectNumber
+            pendingCallNeedsNotifications = needNotificationPermission
             val permissions = buildList {
                 if (needPhonePermission) add(Manifest.permission.CALL_PHONE)
                 if (needContactsPermission) add(Manifest.permission.READ_CONTACTS)
+                if (needNotificationPermission) add(Manifest.permission.POST_NOTIFICATIONS)
             }.toTypedArray()
             context.stopService(Intent(context, WakeWordService::class.java))
             callPermissionLauncher.launch(permissions)
