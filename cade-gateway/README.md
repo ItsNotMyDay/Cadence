@@ -38,7 +38,7 @@ PowerShell window 2:
 
 Smoke test checks health, rejects requests without a token, lists models and makes a real non-streaming completion. It requires Strata to be running.
 
-Endpoints: `GET /health` (health only), authenticated `GET /v1/models`, authenticated `POST /v1/chat/completions`. SSE chunks are passed through as they arrive.
+Endpoints: `GET /health` (health only), authenticated `GET /v1/models`, authenticated `POST /v1/chat/completions`. SSE chunks are passed through as they arrive.\n\nAuthenticated memory endpoints: `GET /v1/memory` downloads the stored snapshot, `PUT /v1/memory` merges up to 60 text-only conversations by ID and timestamp, and `DELETE /v1/memory` clears the Gateway copy. The SQLite database is stored at `data/cade-memory.sqlite3` by default (override with `CADE_MEMORY_DB`). Requests are capped at 2 MB; each chat stores at most 80 messages. The database is local to the PC and is not sent to Strata. Back it up only to a private location.
 
 ## Publish privately through Tailscale Serve
 
