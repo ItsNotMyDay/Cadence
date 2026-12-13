@@ -99,10 +99,12 @@ class MainActivity : ComponentActivity() {
         }
     }
     private var wakeReceiverRegistered = false
+    private var confirmCallOnResume = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingVoiceMode = intent.getStringExtra(WakeWordService.EXTRA_WAKE_MODE)
+        confirmCallOnResume = intent.getBooleanExtra(CadeResponseService.EXTRA_CONFIRM_BACKGROUND_CALL, false)
         window.statusBarColor = android.graphics.Color.rgb(17, 18, 24)
         window.navigationBarColor = android.graphics.Color.rgb(17, 18, 24)
         setContent {
@@ -117,7 +119,17 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingVoiceMode = intent.getStringExtra(WakeWordService.EXTRA_WAKE_MODE)
+        confirmCallOnResume = intent.getBooleanExtra(CadeResponseService.EXTRA_CONFIRM_BACKGROUND_CALL, false)
         getSystemService(android.app.NotificationManager::class.java).cancel(WakeWordService.WAKE_NOTIFICATION_ID)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (confirmCallOnResume) {
+            confirmCallOnResume = false
+            intent?.removeExtra(CadeResponseService.EXTRA_CONFIRM_BACKGROUND_CALL)
+            CadeResponseService.confirmPending(this, true)
+        }
     }
 
     override fun onStart() {
