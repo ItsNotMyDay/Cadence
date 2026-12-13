@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.pm.PackageManager
+import android.Manifest
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -83,7 +85,7 @@ class CadeResponseService : Service() {
                 stopSelf(startId)
             }
         }
-        return START_REDELIVER_INTENT
+        return START_NOT_STICKY
     }
 
     private suspend fun executeRequest(request: JSONObject) {
@@ -151,6 +153,10 @@ class CadeResponseService : Service() {
     }
 
     private suspend fun confirmInNotification(prompt: String): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
         val decision = CompletableDeferred<Boolean>()
         pendingConfirmation = decision
         getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -305,6 +311,14 @@ class CadeResponseService : Service() {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             return prefs.getString(KEY_CONVERSATION_ID, null) == conversationId &&
                 prefs.getBoolean(KEY_RUNNING, false)
+        }
+
+        fun clear(context: Context) {
+            context.stopService(Intent(context, CadeResponseService::class.java))
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+            context.filesDir.listFiles()
+                ?.filter { it.name.startsWith("cade-response-") && it.name.endsWith(".json") }
+                ?.forEach { it.delete() }
         }
     }
 }
