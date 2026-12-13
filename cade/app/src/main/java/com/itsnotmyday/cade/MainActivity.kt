@@ -245,6 +245,32 @@ private fun CadeApp(initialPrompt: String = "") {
                     OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API-ключ (если требуется)") }, singleLine = true)
                     Text("Endpoint должен поддерживать /models и /chat/completions. Используй приватный VPN.", style = MaterialTheme.typography.bodySmall)
                     Divider()
+                    Text("Разрешения Android", style = MaterialTheme.typography.titleSmall)
+                    Text("Каждое разрешение можно выдать отдельно. Cade не включает доступ без твоего действия.", style = MaterialTheme.typography.bodySmall)
+                    val permissionRows = listOf(
+                        Triple(Manifest.permission.POST_NOTIFICATIONS, "Уведомления", 7103),
+                        Triple(Manifest.permission.READ_CONTACTS, "Контакты", 7102),
+                        Triple(Manifest.permission.READ_CALENDAR, "Календарь", 7101),
+                        Triple(Manifest.permission.RECORD_AUDIO, "Микрофон", 7104)
+                    )
+                    permissionRows.forEach { (permission, label, requestCode) ->
+                        val granted = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(label)
+                                Text(if (granted) "Разрешено" else "Не разрешено", style = MaterialTheme.typography.bodySmall,
+                                    color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(enabled = !granted, onClick = {
+                                activity.requestPermissions(arrayOf(permission), requestCode)
+                            }) { Text(if (granted) "Готово" else "Разрешить") }
+                        }
+                    }
+                    TextButton(onClick = {
+                        context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.parse("package:${context.packageName}")))
+                    }) { Text("Настройки приложения Android") }
+                    Divider()
                     Text("Голосовой вызов «Привет, Кэйд»", style = MaterialTheme.typography.titleSmall)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = wakeWhenMinimized, onCheckedChange = { wakeWhenMinimized = it })
