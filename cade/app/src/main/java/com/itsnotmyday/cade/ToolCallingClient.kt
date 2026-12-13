@@ -142,6 +142,8 @@ object ToolCallingClient {
                 "set_timer"
             listOf("поставь будильник", "разбуди", "будильник на").any { it in query } ->
                 "set_alarm"
+            listOf("позвони", "набери", "соверши звонок", "сделай звонок", "вызови").any { it in query } ->
+                "call_contact"
             else -> null
         } ?: return "auto"
 
