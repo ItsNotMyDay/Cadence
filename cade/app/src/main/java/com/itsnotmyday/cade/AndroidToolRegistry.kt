@@ -118,10 +118,11 @@ object AndroidToolRegistry {
             "call_contact" -> {
                 val query = args.optString("query").trim()
                 val requestedNumber = args.optString("phone_number").trim()
-                if (query.isBlank()) {
-                    val digits = normalizePhoneNumber(requestedNumber)
-                    if (digits.length !in 3..20) return null
-                    "Позвонить по номеру $requestedNumber? После подтверждения Cade начнёт телефонный вызов."
+                val directNumber = requestedNumber.ifBlank { query.takeIf { isPhoneNumberInput(it) }.orEmpty() }
+                if (query.isBlank() || isPhoneNumberInput(query)) {
+                    val digits = normalizePhoneNumber(directNumber)
+                    if (digits.length !in 5..20) return null
+                    "Позвонить по номеру $directNumber? После подтверждения Cade начнёт телефонный вызов."
                 } else {
                     if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
                     val allCandidates = findContactPhoneCandidates(context, query)
@@ -531,13 +532,17 @@ object AndroidToolRegistry {
 
     private fun normalizePhoneNumber(number: String): String = number.filter { it.isDigit() }
 
+    private fun isPhoneNumberInput(value: String): Boolean =
+        value.none { it.isLetter() } && normalizePhoneNumber(value).length in 5..20
+
     private fun callContact(context: Context, args: JSONObject): String {
         val query = args.optString("query").trim()
         val requestedNumber = args.optString("phone_number").trim()
-        val candidate: ContactPhoneCandidate = if (query.isBlank()) {
-            val digits = normalizePhoneNumber(requestedNumber)
-            require(digits.length in 3..20) { "Укажи корректный телефонный номер." }
-            ContactPhoneCandidate("", "номер $requestedNumber", requestedNumber)
+        val directNumber = requestedNumber.ifBlank { query.takeIf { isPhoneNumberInput(it) }.orEmpty() }
+        val candidate: ContactPhoneCandidate = if (query.isBlank() || isPhoneNumberInput(query)) {
+            val digits = normalizePhoneNumber(directNumber)
+            require(digits.length in 5..20) { "Укажи корректный телефонный номер." }
+            ContactPhoneCandidate("", "номер $directNumber", directNumber)
         } else {
             ensurePermission(context, Manifest.permission.READ_CONTACTS, REQUEST_READ_CONTACTS, "чтение контактов")?.let { return it }
             val allCandidates = findContactPhoneCandidates(context, query)
