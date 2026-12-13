@@ -14,7 +14,8 @@ Standalone Android client for Cade Gateway, which securely proxies requests to S
 Cade exposes native tools to models that support OpenAI-compatible function/tool calling:
 
 - `save_note` / `list_notes` / `update_note` / `delete_note` / `search_notes`: full local note CRUD and search in Cade's private app storage.
-- `set_alarm`: opens Android's system alarm UI; the user confirms the alarm.
+- `set_alarm` / `set_timer`: open Android system alarm or timer UI; the user confirms the action.
+- `create_task` / `list_tasks` / `complete_task` / `delete_task`: local task CRUD, with optional due date; tasks are stored in Cade private app storage and do not yet schedule notifications.
 - `create_calendar_event`: opens the system calendar event form; the user confirms saving.
 - `open_calendar` / `list_calendar_events`: open the calendar or read events in a requested date range. Reading requires the Android runtime permission; the first call requests access and the model must retry after the user responds.
 - `search_contacts`: search contacts by name and return matching phone numbers. Requires the Android runtime contacts permission, requested by Android on first use.
