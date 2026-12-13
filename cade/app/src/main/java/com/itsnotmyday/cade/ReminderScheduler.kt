@@ -45,6 +45,17 @@ object ReminderScheduler {
         }
     }
 
+    fun cancelAll(context: Context) {
+        val reminders = JSONArray(context.getSharedPreferences(REMINDER_PREFS, Context.MODE_PRIVATE)
+            .getString("reminders", "[]"))
+        for (i in 0 until reminders.length()) {
+            val item = reminders.optJSONObject(i) ?: continue
+            val id = item.optString("id")
+            if (id.isNotBlank()) cancel(context, id)
+        }
+        context.getSystemService(NotificationManager::class.java).cancelAll()
+    }
+
     fun rescheduleAll(context: Context) {
         val reminders = JSONArray(context.getSharedPreferences(REMINDER_PREFS, Context.MODE_PRIVATE)
             .getString("reminders", "[]"))
