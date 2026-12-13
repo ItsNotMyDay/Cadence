@@ -26,6 +26,10 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{"title":{"type":"string"},"start_epoch_ms":{"type":"integer"},"end_epoch_ms":{"type":"integer"},"description":{"type":"string"}},"required":["title","start_epoch_ms","end_epoch_ms"]}"""))
         put(tool("search_web", "Выполнить поиск в интернете через выбранный пользователем браузер.",
             """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
+        put(tool("list_apps", "Получить список приложений, которые можно запустить на этом устройстве, с их названиями и package name.",
+            """{"type":"object","properties":{} }"""))
+        put(tool("open_settings", "Открыть соответствующий раздел системных настроек Android.",
+            """{"type":"object","properties":{"section":{"type":"string","enum":["wifi","bluetooth","location","display","sound","date_time","apps","general"]}},"required":["section"]}"""))
         put(tool("open_app", "Открыть установленное приложение по его package name, если Android разрешает запуск.",
             """{"type":"object","properties":{"package_name":{"type":"string"}},"required":["package_name"]}"""))
         put(tool("open_camera", "Открыть стандартную камеру Android. Съёмка и сохранение контролируются пользователем.",
@@ -47,6 +51,8 @@ object AndroidToolRegistry {
                 "set_alarm" -> setAlarm(context, args)
                 "create_calendar_event" -> createCalendarEvent(context, args)
                 "search_web" -> searchWeb(context, args)
+                "list_apps" -> listApps(context)
+                "open_settings" -> openSettings(context, args)
                 "open_app" -> openApp(context, args)
                 "open_camera" -> openCamera(context)
                 "share_text" -> shareText(context, args)
@@ -117,7 +123,34 @@ object AndroidToolRegistry {
         return "Открыл системный поиск по запросу: $query"
     }
 
-    private fun openApp(context: Context, args: JSONObject): String {
+
+    private fun listApps(context: Context): String {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = context.packageManager.queryIntentActivities(intent, 0)
+            .map { it.loadLabel(context.packageManager).toString() to it.activityInfo.packageName }
+            .distinctBy { it.second }
+            .sortedBy { it.first.lowercase() }
+        if (apps.isEmpty()) return "Android не вернул список запускаемых приложений."
+        return apps.joinToString("\\n") { (label, pkg) -> "$label — $pkg" }
+    }
+
+    private fun openSettings(context: Context, args: JSONObject): String {
+        val section = args.getString("section")
+        val action = when (section) {
+            "wifi" -> android.provider.Settings.ACTION_WIFI_SETTINGS
+            "bluetooth" -> android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
+            "location" -> android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            "display" -> android.provider.Settings.ACTION_DISPLAY_SETTINGS
+            "sound" -> android.provider.Settings.ACTION_SOUND_SETTINGS
+            "date_time" -> android.provider.Settings.ACTION_DATE_SETTINGS
+            "apps" -> android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS
+            "general" -> android.provider.Settings.ACTION_SETTINGS
+            else -> throw IllegalArgumentException("Неизвестный раздел настроек.")
+        }
+        context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return "Открыл раздел системных настроек: $section."
+    }
+\n    private fun openApp(context: Context, args: JSONObject): String {
         val packageName = args.getString("package_name").trim()
         require(packageName.isNotBlank()) { "Не указан package name." }
         val launch = context.packageManager.getLaunchIntentForPackage(packageName)
