@@ -13,6 +13,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.provider.CalendarContract
 import android.provider.ContactsContract
+import android.net.Uri
 import android.text.format.DateFormat
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
@@ -29,6 +30,7 @@ object AndroidToolRegistry {
     private const val PREFS = "cade_local_tools"
     private const val REQUEST_READ_CALENDAR = 7101
     private const val REQUEST_READ_CONTACTS = 7102
+    private const val REQUEST_CALL_PHONE = 7105
 
     fun definitions(): JSONArray = JSONArray().apply {
         put(tool("save_note", "Сохранить заметку локально на телефоне. Возвращает ID заметки.",
@@ -66,6 +68,8 @@ object AndroidToolRegistry {
         put(tool("list_calendar_events", "Показать события календаря за указанный период. Android запросит разрешение на чтение календаря; при первом запросе повтори команду после разрешения.",
             """{"type":"object","properties":{"from_epoch_ms":{"type":"integer"},"to_epoch_ms":{"type":"integer"},"limit":{"type":"integer","minimum":1,"maximum":50}}}"""))
         put(tool("search_contacts", "Найти контакты по имени и показать доступные номера. Требуется отдельное разрешение Android на чтение контактов.",
+            """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
+        put(tool("call_contact", "Позвонить контакту по имени. Сначала найди один однозначный номер, покажи пользователю контакт и номер в отдельном подтверждении, затем при необходимости запроси разрешение Android на звонки. Если найдено несколько контактов или номеров, не звони — попроси уточнить.",
             """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
         put(tool("get_device_status", "Показать уровень батареи, зарядку и тип сетевого подключения без чтения личных данных.",
             """{"type":"object","properties":{} }"""))
@@ -114,6 +118,17 @@ object AndroidToolRegistry {
                 "Отменить напоминание «${reminder.optString("title")}»?"
             }
             "share_text" -> "Передать текст в другое приложение?\n\n${args.optString("text").take(700)}"
+            "call_contact" -> {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+                val query = args.optString("query").trim()
+                if (query.isBlank()) return null
+                val candidates = findContactPhoneCandidates(context, query)
+                val unique = candidates.distinctBy { it.contactId to it.number }
+                val matchingContacts = unique.distinctBy { it.contactId }
+                if (matchingContacts.size != 1 || unique.size != 1) return null
+                val candidate = unique.single()
+                "Позвонить контакту «${candidate.name}» по номеру ${candidate.number}? После подтверждения Cade начнёт телефонный вызов."
+            }
             else -> null
         }
     }
@@ -139,6 +154,7 @@ object AndroidToolRegistry {
                 "open_calendar" -> openCalendar(context)
                 "list_calendar_events" -> listCalendarEvents(context, args)
                 "search_contacts" -> searchContacts(context, args)
+                "call_contact" -> callContact(context, args)
                 "get_device_status" -> getDeviceStatus(context)
                 "search_web" -> searchWeb(context, args)
                 "list_apps" -> listApps(context)
@@ -502,6 +518,73 @@ object AndroidToolRegistry {
             }
         }
         return if (rows.isEmpty()) "Контакты по запросу «$query» не найдены." else rows.joinToString("\n")
+    }
+
+    private data class ContactPhoneCandidate(
+        val contactId: String,
+        val name: String,
+        val number: String
+    )
+
+    private fun findContactPhoneCandidates(context: Context, query: String): List<ContactPhoneCandidate> {
+        val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER
+        )
+        val candidates = mutableListOf<ContactPhoneCandidate>()
+        context.contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            projection,
+            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
+            arrayOf("%$query%"),
+            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+        )?.use { cursor ->
+            val idIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
+            val nameIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+            val numberIndex = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            while (cursor.moveToNext() && candidates.size < 30) {
+                val id = cursor.getString(idIndex).orEmpty()
+                val name = cursor.getString(nameIndex).orEmpty()
+                val number = cursor.getString(numberIndex).orEmpty()
+                if (id.isNotBlank() && number.isNotBlank()) {
+                    candidates += ContactPhoneCandidate(id, name, number)
+                }
+            }
+        }
+        return candidates.distinctBy { it.contactId to it.number }
+    }
+
+    private fun callContact(context: Context, args: JSONObject): String {
+        ensurePermission(context, Manifest.permission.READ_CONTACTS, REQUEST_READ_CONTACTS, "чтение контактов")?.let { return it }
+        val query = args.optString("query").trim()
+        require(query.isNotBlank()) { "Укажи имя контакта, которому нужно позвонить." }
+
+        val candidates = findContactPhoneCandidates(context, query)
+        if (candidates.isEmpty()) return "Не нашёл в контактах номер для «$query». Ничего не набирал."
+
+        val contacts = candidates.distinctBy { it.contactId }
+        if (contacts.size > 1) {
+            return "Нашёл несколько контактов по запросу «$query»:\n" +
+                contacts.joinToString("\n") { contact ->
+                    val numbers = candidates.filter { it.contactId == contact.contactId }
+                        .joinToString(", ") { it.number }
+                    "${contact.name}: $numbers"
+                } +
+                "\nУточни, кому именно позвонить. Звонок не выполнялся."
+        }
+        if (candidates.size > 1) {
+            return "У контакта «${contacts.single().name}» несколько номеров: " +
+                candidates.map { it.number }.joinToString(", ") +
+                ". Уточни нужный номер. Звонок не выполнялся."
+        }
+
+        val candidate = candidates.single()
+        ensurePermission(context, Manifest.permission.CALL_PHONE, REQUEST_CALL_PHONE, "совершение телефонных вызовов")?.let { return it }
+        val intent = Intent(Intent.ACTION_CALL, Uri.fromParts("tel", candidate.number, null))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        return "Начинаю звонок контакту «${candidate.name}» по номеру ${candidate.number}."
     }
 
     private fun getDeviceStatus(context: Context): String {
