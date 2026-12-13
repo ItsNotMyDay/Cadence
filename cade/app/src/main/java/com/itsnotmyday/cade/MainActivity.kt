@@ -121,6 +121,11 @@ class MainActivity : ComponentActivity() {
         pendingVoiceMode = intent.getStringExtra(WakeWordService.EXTRA_WAKE_MODE)
         confirmCallOnResume = intent.getBooleanExtra(CadeResponseService.EXTRA_CONFIRM_BACKGROUND_CALL, false)
         getSystemService(android.app.NotificationManager::class.java).cancel(WakeWordService.WAKE_NOTIFICATION_ID)
+        if (confirmCallOnResume && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            confirmCallOnResume = false
+            intent.removeExtra(CadeResponseService.EXTRA_CONFIRM_BACKGROUND_CALL)
+            CadeResponseService.confirmPending(this, true)
+        }
     }
 
     override fun onResume() {
