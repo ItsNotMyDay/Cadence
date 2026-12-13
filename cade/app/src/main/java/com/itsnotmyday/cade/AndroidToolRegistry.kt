@@ -1,11 +1,23 @@
 package com.itsnotmyday.cade
 
+import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.database.Cursor
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.provider.CalendarContract
+import android.provider.ContactsContract
+import android.text.format.DateFormat
+import android.widget.Toast
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Date
 
 /**
  * Local Android capabilities exposed to Cade. Each action is deliberately
@@ -13,6 +25,8 @@ import org.json.JSONObject
  */
 object AndroidToolRegistry {
     private const val PREFS = "cade_local_tools"
+    private const val REQUEST_READ_CALENDAR = 7101
+    private const val REQUEST_READ_CONTACTS = 7102
 
     fun definitions(): JSONArray = JSONArray().apply {
         put(tool("save_note", "Сохранить заметку локально на телефоне. Возвращает ID заметки.",
@@ -29,6 +43,14 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{"hour":{"type":"integer","minimum":0,"maximum":23},"minute":{"type":"integer","minimum":0,"maximum":59},"label":{"type":"string"}},"required":["hour","minute"]}"""))
         put(tool("create_calendar_event", "Открыть системный календарь для подтверждения создания события.",
             """{"type":"object","properties":{"title":{"type":"string"},"start_epoch_ms":{"type":"integer"},"end_epoch_ms":{"type":"integer"},"description":{"type":"string"}},"required":["title","start_epoch_ms","end_epoch_ms"]}"""))
+        put(tool("open_calendar", "Открыть приложение календаря на устройстве.",
+            """{"type":"object","properties":{} }"""))
+        put(tool("list_calendar_events", "Показать события календаря за указанный период. Android запросит разрешение на чтение календаря; при первом запросе повтори команду после разрешения.",
+            """{"type":"object","properties":{"from_epoch_ms":{"type":"integer"},"to_epoch_ms":{"type":"integer"},"limit":{"type":"integer","minimum":1,"maximum":50}}}"""))
+        put(tool("search_contacts", "Найти контакты по имени и показать доступные номера. Требуется отдельное разрешение Android на чтение контактов.",
+            """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
+        put(tool("get_device_status", "Показать уровень батареи, зарядку и тип сетевого подключения без чтения личных данных.",
+            """{"type":"object","properties":{} }"""))
         put(tool("search_web", "Выполнить поиск в интернете через выбранный пользователем браузер.",
             """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
         put(tool("list_apps", "Получить список приложений, которые можно запустить на этом устройстве, с их названиями и package name.",
@@ -58,6 +80,10 @@ object AndroidToolRegistry {
                 "search_notes" -> searchNotes(context, args)
                 "set_alarm" -> setAlarm(context, args)
                 "create_calendar_event" -> createCalendarEvent(context, args)
+                "open_calendar" -> openCalendar(context)
+                "list_calendar_events" -> listCalendarEvents(context, args)
+                "search_contacts" -> searchContacts(context, args)
+                "get_device_status" -> getDeviceStatus(context)
                 "search_web" -> searchWeb(context, args)
                 "list_apps" -> listApps(context)
                 "open_settings" -> openSettings(context, args)
@@ -162,6 +188,121 @@ object AndroidToolRegistry {
         }
         context.startActivity(intent)
         return "Открыл форму календаря. Событие будет создано только после подтверждения пользователем."
+    }
+
+
+    private fun openCalendar(context: Context): String {
+        val intent = Intent(Intent.ACTION_VIEW).setData(CalendarContract.CONTENT_URI)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        require(intent.resolveActivity(context.packageManager) != null) { "На устройстве не найдено приложение календаря." }
+        context.startActivity(intent)
+        return "Открыл приложение календаря."
+    }
+
+    private fun ensurePermission(context: Context, permission: String, requestCode: Int, label: String): String? {
+        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) return null
+        val activity = context as? Activity
+            ?: return "Для $label нужно разрешение Android. Открой Cade на экране и повтори запрос."
+        activity.runOnUiThread {
+            if (activity !is Activity || activity.isFinishing) return@runOnUiThread
+            activity.requestPermissions(arrayOf(permission), requestCode)
+        }
+        return "Android запросил у пользователя разрешение на $label. Если пользователь разрешит доступ, повтори запрос."
+    }
+
+    private fun listCalendarEvents(context: Context, args: JSONObject): String {
+        ensurePermission(context, Manifest.permission.READ_CALENDAR, REQUEST_READ_CALENDAR, "чтение календаря")?.let { return it }
+        val now = System.currentTimeMillis()
+        val from = args.optLong("from_epoch_ms", now - 86_400_000L)
+        val to = args.optLong("to_epoch_ms", now + 30L * 86_400_000L)
+        require(to > from) { "Конец периода должен быть позже начала." }
+        val limit = args.optInt("limit", 30).coerceIn(1, 50)
+        val projection = arrayOf(
+            CalendarContract.Events._ID,
+            CalendarContract.Events.TITLE,
+            CalendarContract.Events.DTSTART,
+            CalendarContract.Events.DTEND,
+            CalendarContract.Events.EVENT_LOCATION
+        )
+        val rows = mutableListOf<String>()
+        val cursor: Cursor? = context.contentResolver.query(
+            CalendarContract.Events.CONTENT_URI,
+            projection,
+            "${CalendarContract.Events.DTSTART} >= ? AND ${CalendarContract.Events.DTSTART} <= ? AND ${CalendarContract.Events.DELETED} = 0",
+            arrayOf(from.toString(), to.toString()),
+            "${CalendarContract.Events.DTSTART} ASC"
+        )
+        cursor?.use {
+            val titleIndex = it.getColumnIndexOrThrow(CalendarContract.Events.TITLE)
+            val startIndex = it.getColumnIndexOrThrow(CalendarContract.Events.DTSTART)
+            val endIndex = it.getColumnIndexOrThrow(CalendarContract.Events.DTEND)
+            val locationIndex = it.getColumnIndexOrThrow(CalendarContract.Events.EVENT_LOCATION)
+            while (it.moveToNext() && rows.size < limit) {
+                val title = it.getString(titleIndex).orEmpty().ifBlank { "Без названия" }
+                val start = it.getLong(startIndex)
+                val end = it.getLong(endIndex)
+                val location = it.getString(locationIndex).orEmpty()
+                rows += "${DateFormat.format("dd.MM.yyyy HH:mm", Date(start))}–${DateFormat.format("HH:mm", Date(end))}: $title" +
+                    if (location.isNotBlank()) " — $location" else ""
+            }
+        }
+        return if (rows.isEmpty()) "За выбранный период событий не найдено." else rows.joinToString("\\n")
+    }
+
+    private fun searchContacts(context: Context, args: JSONObject): String {
+        ensurePermission(context, Manifest.permission.READ_CONTACTS, REQUEST_READ_CONTACTS, "чтение контактов")?.let { return it }
+        val query = args.getString("query").trim()
+        require(query.isNotBlank()) { "Поисковый запрос пуст." }
+        val projection = arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME)
+        val rows = mutableListOf<String>()
+        val cursor = context.contentResolver.query(
+            ContactsContract.Contacts.CONTENT_URI,
+            projection,
+            "${ContactsContract.Contacts.DISPLAY_NAME} LIKE ?",
+            arrayOf("%$query%"),
+            "${ContactsContract.Contacts.DISPLAY_NAME} ASC"
+        )
+        cursor?.use {
+            val idIndex = it.getColumnIndexOrThrow(ContactsContract.Contacts._ID)
+            val nameIndex = it.getColumnIndexOrThrow(ContactsContract.Contacts.DISPLAY_NAME)
+            while (it.moveToNext() && rows.size < 10) {
+                val id = it.getString(idIndex)
+                val name = it.getString(nameIndex).orEmpty()
+                val phoneCursor = context.contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+                    "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                    arrayOf(id),
+                    null
+                )
+                val phones = mutableListOf<String>()
+                phoneCursor?.use { phoneRows ->
+                    val numberIndex = phoneRows.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                    while (phoneRows.moveToNext() && phones.size < 3) phones += phoneRows.getString(numberIndex)
+                }
+                rows += if (phones.isEmpty()) "$name (ID: $id)" else "$name: ${phones.joinToString(", ")} (ID: $id)"
+            }
+        }
+        return if (rows.isEmpty()) "Контакты по запросу «$query» не найдены." else rows.joinToString("\\n")
+    }
+
+    private fun getDeviceStatus(context: Context): String {
+        val battery = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val charging = battery.isCharging
+        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = connectivity.activeNetwork
+        val caps = network?.let { connectivity.getNetworkCapabilities(it) }
+        val connection = when {
+            caps == null -> "нет активного подключения"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "мобильная сеть"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+            else -> "подключение есть"
+        }
+        return "Батарея: ${if (level >= 0) "$level%" else "неизвестно"}; " +
+            "${if (charging) "идёт зарядка" else "не заряжается"}; сеть: $connection."
     }
 
     private fun searchWeb(context: Context, args: JSONObject): String {
