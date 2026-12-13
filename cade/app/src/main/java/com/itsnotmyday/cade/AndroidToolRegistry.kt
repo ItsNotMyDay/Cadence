@@ -40,6 +40,16 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
         put(tool("set_alarm", "Открыть системный экран создания будильника с указанным временем.",
             """{"type":"object","properties":{"hour":{"type":"integer","minimum":0,"maximum":23},"minute":{"type":"integer","minimum":0,"maximum":59},"label":{"type":"string"}},"required":["hour","minute"]}"""))
+        put(tool("set_timer", "Открыть системный экран таймера с указанной длительностью. Пользователь подтверждает запуск.",
+            """{"type":"object","properties":{"seconds":{"type":"integer","minimum":1,"maximum":86400},"label":{"type":"string"}},"required":["seconds"]}"""))
+        put(tool("create_task", "Сохранить задачу локально в Cade, при необходимости указать срок в Unix milliseconds.",
+            """{"type":"object","properties":{"title":{"type":"string"},"details":{"type":"string"},"due_epoch_ms":{"type":"integer"}},"required":["title"]}"""))
+        put(tool("list_tasks", "Показать незавершённые и выполненные локальные задачи Cade.",
+            """{"type":"object","properties":{"include_completed":{"type":"boolean"}}}"""))
+        put(tool("complete_task", "Отметить локальную задачу выполненной по ID.",
+            """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
+        put(tool("delete_task", "Удалить локальную задачу по ID.",
+            """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
         put(tool("create_calendar_event", "Открыть системный календарь для подтверждения создания события.",
             """{"type":"object","properties":{"title":{"type":"string"},"start_epoch_ms":{"type":"integer"},"end_epoch_ms":{"type":"integer"},"description":{"type":"string"}},"required":["title","start_epoch_ms","end_epoch_ms"]}"""))
         put(tool("open_calendar", "Открыть приложение календаря на устройстве.",
@@ -78,6 +88,11 @@ object AndroidToolRegistry {
                 "delete_note" -> deleteNote(context, args)
                 "search_notes" -> searchNotes(context, args)
                 "set_alarm" -> setAlarm(context, args)
+                "set_timer" -> setTimer(context, args)
+                "create_task" -> createTask(context, args)
+                "list_tasks" -> listTasks(context, args)
+                "complete_task" -> completeTask(context, args)
+                "delete_task" -> deleteTask(context, args)
                 "create_calendar_event" -> createCalendarEvent(context, args)
                 "open_calendar" -> openCalendar(context)
                 "list_calendar_events" -> listCalendarEvents(context, args)
@@ -172,6 +187,84 @@ object AndroidToolRegistry {
         }
         context.startActivity(intent)
         return "Открыл системный экран будильника на %02d:%02d. Пользователь должен подтвердить сохранение.".format(hour, minute)
+    }
+
+
+    private fun setTimer(context: Context, args: JSONObject): String {
+        val seconds = args.getInt("seconds")
+        require(seconds in 1..86400) { "Таймер должен быть от 1 секунды до 24 часов." }
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+            putExtra(AlarmClock.EXTRA_MESSAGE, args.optString("label", "Cade"))
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        require(intent.resolveActivity(context.packageManager) != null) { "На устройстве нет приложения с поддержкой системного таймера." }
+        context.startActivity(intent)
+        return "Открыл системный экран таймера на $seconds секунд. Пользователь подтверждает запуск."
+    }
+
+    private fun createTask(context: Context, args: JSONObject): String {
+        val title = args.getString("title").trim()
+        require(title.isNotBlank()) { "Название задачи не должно быть пустым." }
+        val details = args.optString("details").trim()
+        val due = if (args.has("due_epoch_ms")) args.getLong("due_epoch_ms") else null
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val tasks = JSONArray(prefs.getString("tasks", "[]"))
+        val id = System.currentTimeMillis().toString()
+        val task = JSONObject().put("id", id).put("title", title).put("details", details)
+            .put("created_at", System.currentTimeMillis()).put("completed", false)
+        if (due != null) task.put("due_epoch_ms", due)
+        tasks.put(task)
+        prefs.edit().putString("tasks", tasks.toString()).apply()
+        val dueText = due?.let { " Срок: ${DateFormat.format("dd.MM.yyyy HH:mm", Date(it))}." }.orEmpty()
+        return "Задача «$title» сохранена локально. ID: $id.$dueText"
+    }
+
+    private fun listTasks(context: Context, args: JSONObject): String {
+        val includeCompleted = args.optBoolean("include_completed", true)
+        val tasks = JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("tasks", "[]"))
+        val items = (0 until tasks.length()).map { tasks.getJSONObject(it) }
+            .filter { includeCompleted || !it.optBoolean("completed", false) }
+            .sortedWith(compareBy<JSONObject> { it.optBoolean("completed", false) }
+                .thenBy { if (it.has("due_epoch_ms")) it.optLong("due_epoch_ms") else Long.MAX_VALUE })
+        if (items.isEmpty()) return "Локальных задач пока нет."
+        return items.joinToString("\n\n") { task ->
+            val due = if (task.has("due_epoch_ms")) "\nСрок: ${DateFormat.format("dd.MM.yyyy HH:mm", Date(task.getLong("due_epoch_ms")))}" else ""
+            val status = if (task.optBoolean("completed", false)) "Выполнена" else "Активна"
+            "ID: ${task.optString("id")}\n$status — ${task.optString("title")}$due" +
+                task.optString("details").takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
+        }
+    }
+
+    private fun completeTask(context: Context, args: JSONObject): String {
+        val id = args.getString("id")
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val tasks = JSONArray(prefs.getString("tasks", "[]"))
+        for (i in 0 until tasks.length()) {
+            val task = tasks.getJSONObject(i)
+            if (task.optString("id") == id) {
+                task.put("completed", true).put("completed_at", System.currentTimeMillis())
+                prefs.edit().putString("tasks", tasks.toString()).apply()
+                return "Задача «${task.optString("title")}» отмечена выполненной."
+            }
+        }
+        return "Задача с ID $id не найдена."
+    }
+
+    private fun deleteTask(context: Context, args: JSONObject): String {
+        val id = args.getString("id")
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val old = JSONArray(prefs.getString("tasks", "[]"))
+        val updated = JSONArray()
+        var title: String? = null
+        for (i in 0 until old.length()) {
+            val task = old.getJSONObject(i)
+            if (task.optString("id") == id) title = task.optString("title") else updated.put(task)
+        }
+        if (title == null) return "Задача с ID $id не найдена."
+        prefs.edit().putString("tasks", updated.toString()).apply()
+        return "Задача «$title» удалена."
     }
 
     private fun createCalendarEvent(context: Context, args: JSONObject): String {
