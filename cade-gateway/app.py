@@ -4,8 +4,10 @@ import hmac
 import json
 import logging
 import os
+import sqlite3
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import AsyncIterator
 
 import httpx
@@ -19,6 +21,11 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("cade-gateway")
 bearer = HTTPBearer(auto_error=False)
 
+MAX_MEMORY_BYTES = 2 * 1024 * 1024
+MAX_CONVERSATIONS = 60
+MAX_MESSAGES = 80
+MAX_TEXT_CHARS = 12000
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -27,6 +34,7 @@ class Settings:
     api_token: str = ""
     connect_timeout: float = 10.0
     read_timeout: float = 300.0
+    memory_db_path: str = "data/cade-memory.sqlite3"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -36,6 +44,7 @@ class Settings:
             api_token=os.getenv("CADE_API_TOKEN", ""),
             connect_timeout=float(os.getenv("UPSTREAM_CONNECT_TIMEOUT", "10")),
             read_timeout=float(os.getenv("UPSTREAM_READ_TIMEOUT", "300")),
+            memory_db_path=os.getenv("CADE_MEMORY_DB", "data/cade-memory.sqlite3"),
         )
 
     def validate(self) -> None:
@@ -49,17 +58,34 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     config = settings or Settings.from_env()
     timeout = httpx.Timeout(config.read_timeout, connect=config.connect_timeout)
 
+    def connect_memory() -> sqlite3.Connection:
+        path = Path(config.memory_db_path)
+        if str(path) != ":memory:":
+            path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(str(path), timeout=10)
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS conversations (
+                id TEXT PRIMARY KEY,
+                updated_at INTEGER NOT NULL,
+                messages_json TEXT NOT NULL
+            )
+        """)
+        return connection
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         config.validate()
+        app.state.memory_db = connect_memory()
         async with httpx.AsyncClient(timeout=timeout, transport=transport, trust_env=False) as client:
             app.state.upstream = client
             yield
+        app.state.memory_db.close()
 
     app = FastAPI(
         title="Cade Gateway",
-        version="0.1.0",
-        description="Private authenticated bridge between Cade Android and a local Strata OpenAI-compatible API.",
+        version="0.2.0",
+        description="Private authenticated bridge between Cade Android, local memory sync and a local Strata OpenAI-compatible API.",
         lifespan=lifespan,
     )
 
@@ -87,7 +113,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
 
     @app.get("/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok", "service": "cade-gateway", "version": "0.1.0"}
+        return {"status": "ok", "service": "cade-gateway", "version": "0.2.0"}
 
     @app.get("/v1/models", dependencies=[Depends(require_token)])
     async def models() -> Response:
@@ -97,6 +123,73 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         headers = {"Content-Type": upstream_response.headers.get("content-type", "application/json")}
         await upstream_response.aclose()
         return Response(content=content, status_code=upstream_response.status_code, headers=headers)
+
+    @app.get("/v1/memory", dependencies=[Depends(require_token)])
+    async def get_memory() -> dict:
+        rows = app.state.memory_db.execute(
+            "SELECT id, updated_at, messages_json FROM conversations ORDER BY updated_at ASC"
+        ).fetchall()
+        return {"conversations": [
+            {"id": row[0], "updated_at": row[1], "messages": json.loads(row[2])}
+            for row in rows
+        ]}
+
+    @app.put("/v1/memory", dependencies=[Depends(require_token)])
+    async def put_memory(request: Request) -> dict:
+        raw = await request.body()
+        if len(raw) > MAX_MEMORY_BYTES:
+            raise HTTPException(status_code=413, detail="Memory snapshot is larger than 2 MB")
+        try:
+            payload = json.loads(raw)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise HTTPException(status_code=400, detail="Request body must be valid JSON") from exc
+        conversations = payload.get("conversations") if isinstance(payload, dict) else None
+        if not isinstance(conversations, list) or len(conversations) > MAX_CONVERSATIONS:
+            raise HTTPException(status_code=400, detail="Expected up to 60 conversations")
+        now = __import__("time").time_ns() // 1_000_000
+        prepared = []
+        for conversation in conversations:
+            if not isinstance(conversation, dict):
+                raise HTTPException(status_code=400, detail="Invalid conversation record")
+            conversation_id = conversation.get("id")
+            messages = conversation.get("messages")
+            updated_at = conversation.get("updated_at", now)
+            if not isinstance(conversation_id, str) or not conversation_id or len(conversation_id) > 128:
+                raise HTTPException(status_code=400, detail="Invalid conversation id")
+            if not isinstance(messages, list) or len(messages) > MAX_MESSAGES:
+                raise HTTPException(status_code=400, detail="Invalid conversation messages")
+            if not isinstance(updated_at, int):
+                updated_at = now
+            safe_messages = []
+            for message in messages:
+                if not isinstance(message, dict) or message.get("role") not in ("user", "assistant"):
+                    continue
+                text = message.get("text")
+                if isinstance(text, str) and text.strip():
+                    safe_messages.append({"role": message["role"], "text": text[:MAX_TEXT_CHARS]})
+            prepared.append((conversation_id, updated_at, json.dumps(safe_messages, ensure_ascii=False)))
+        with app.state.memory_db:
+            app.state.memory_db.executemany(
+                """INSERT INTO conversations(id, updated_at, messages_json) VALUES(?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET
+                   updated_at=MAX(conversations.updated_at, excluded.updated_at),
+                   messages_json=CASE WHEN excluded.updated_at >= conversations.updated_at
+                                      THEN excluded.messages_json ELSE conversations.messages_json END""",
+                prepared,
+            )
+            app.state.memory_db.execute(
+                """DELETE FROM conversations WHERE id NOT IN
+                   (SELECT id FROM conversations ORDER BY updated_at DESC LIMIT ?)""",
+                (MAX_CONVERSATIONS,),
+            )
+        count = app.state.memory_db.execute("SELECT COUNT(*) FROM conversations").fetchone()[0]
+        return {"status": "ok", "received": len(prepared), "stored_conversations": count}
+
+    @app.delete("/v1/memory", dependencies=[Depends(require_token)])
+    async def clear_memory() -> dict[str, str]:
+        with app.state.memory_db:
+            app.state.memory_db.execute("DELETE FROM conversations")
+        return {"status": "ok"}
 
     @app.post("/v1/chat/completions", dependencies=[Depends(require_token)])
     async def chat_completions(request: Request) -> Response:
@@ -135,7 +228,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
                         yield chunk
             except httpx.HTTPError:
                 logger.exception("Strata stream interrupted")
-                yield b'data: {"error":{"message":"Upstream stream interrupted"}}\n\n'
+                yield b'data: {"error":{"message":"Upstream stream interrupted"}}\\n\\n'
             finally:
                 await upstream_response.aclose()
 
