@@ -66,8 +66,8 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{"from_epoch_ms":{"type":"integer"},"to_epoch_ms":{"type":"integer"},"limit":{"type":"integer","minimum":1,"maximum":50}}}"""))
         put(tool("search_contacts", "Найти контакты по имени и показать доступные номера. Требуется отдельное разрешение Android на чтение контактов.",
             """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
-        put(tool("call_contact", "Позвонить контакту по имени. Сначала найди один однозначный номер, покажи пользователю контакт и номер в отдельном подтверждении, затем при необходимости запроси разрешение Android на звонки. Если найдено несколько контактов или номеров, не звони — попроси уточнить.",
-            """{"type":"object","properties":{"query":{"type":"string"},"phone_number":{"type":"string","description":"Optional exact phone number selected from the contact's matching numbers."}},"required":["query"]}"""))
+        put(tool("call_contact", "ОБЯЗАТЕЛЬНО используй этот инструмент, когда пользователь явно просит позвонить, набрать или вызвать конкретного человека либо номер. Не отвечай вместо вызова текстовой инструкцией и не используй search_contacts вместо звонка. Для контакта передай query с именем; для номера, продиктованного пользователем, передай phone_number и оставь query пустым. Для контакта с несколькими номерами передай выбранный phone_number. Вызов выполняется только после отдельного подтверждения пользователем.",
+            """{"type":"object","properties":{"query":{"type":"string","description":"Contact name; may be empty when calling an exact number supplied by the user."},"phone_number":{"type":"string","description":"Optional exact phone number supplied by the user or selected from a contact."}}}"""))
         put(tool("get_device_status", "Показать уровень батареи, зарядку и тип сетевого подключения без чтения личных данных.",
             """{"type":"object","properties":{} }"""))
         put(tool("search_web", "Выполнить поиск в интернете через выбранный пользователем браузер.",
@@ -116,18 +116,23 @@ object AndroidToolRegistry {
             }
             "share_text" -> "Передать текст в другое приложение?\n\n${args.optString("text").take(700)}"
             "call_contact" -> {
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
                 val query = args.optString("query").trim()
-                if (query.isBlank()) return null
-                val allCandidates = findContactPhoneCandidates(context, query)
                 val requestedNumber = args.optString("phone_number").trim()
-                val unique = (if (requestedNumber.isBlank()) allCandidates else
-                    allCandidates.filter { normalizePhoneNumber(it.number) == normalizePhoneNumber(requestedNumber) })
-                    .distinctBy { it.contactId to it.number }
-                val matchingContacts = unique.distinctBy { it.contactId }
-                if (matchingContacts.size != 1 || unique.size != 1) return null
-                val candidate = unique.single()
-                "Позвонить контакту «${candidate.name}» по номеру ${candidate.number}? После подтверждения Cade начнёт телефонный вызов."
+                if (query.isBlank()) {
+                    val digits = normalizePhoneNumber(requestedNumber)
+                    if (digits.length !in 3..20) return null
+                    "Позвонить по номеру $requestedNumber? После подтверждения Cade начнёт телефонный вызов."
+                } else {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+                    val allCandidates = findContactPhoneCandidates(context, query)
+                    val unique = (if (requestedNumber.isBlank()) allCandidates else
+                        allCandidates.filter { normalizePhoneNumber(it.number) == normalizePhoneNumber(requestedNumber) })
+                        .distinctBy { it.contactId to it.number }
+                    val matchingContacts = unique.distinctBy { it.contactId }
+                    if (matchingContacts.size != 1 || unique.size != 1) return null
+                    val candidate = unique.single()
+                    "Позвонить контакту «${candidate.name}» по номеру ${candidate.number}? После подтверждения Cade начнёт телефонный вызов."
+                }
             }
             else -> null
         }
@@ -527,44 +532,40 @@ object AndroidToolRegistry {
     private fun normalizePhoneNumber(number: String): String = number.filter { it.isDigit() }
 
     private fun callContact(context: Context, args: JSONObject): String {
-        ensurePermission(context, Manifest.permission.READ_CONTACTS, REQUEST_READ_CONTACTS, "чтение контактов")?.let { return it }
         val query = args.optString("query").trim()
-        require(query.isNotBlank()) { "Укажи имя контакта, которому нужно позвонить." }
-
-        val allCandidates = findContactPhoneCandidates(context, query)
-        if (allCandidates.isEmpty()) return "Не нашёл в контактах номер для «$query». Ничего не набирал."
         val requestedNumber = args.optString("phone_number").trim()
-        val candidates = if (requestedNumber.isBlank()) allCandidates else {
-            allCandidates.filter { normalizePhoneNumber(it.number) == normalizePhoneNumber(requestedNumber) }
+        val candidate: ContactPhoneCandidate = if (query.isBlank()) {
+            val digits = normalizePhoneNumber(requestedNumber)
+            require(digits.length in 3..20) { "Укажи корректный телефонный номер." }
+            ContactPhoneCandidate("", "номер $requestedNumber", requestedNumber)
+        } else {
+            ensurePermission(context, Manifest.permission.READ_CONTACTS, REQUEST_READ_CONTACTS, "чтение контактов")?.let { return it }
+            val allCandidates = findContactPhoneCandidates(context, query)
+            if (allCandidates.isEmpty()) return "Не нашёл в контактах номер для «$query». Ничего не набирал."
+            val candidates = if (requestedNumber.isBlank()) allCandidates else {
+                allCandidates.filter { normalizePhoneNumber(it.number) == normalizePhoneNumber(requestedNumber) }
+            }
+            if (candidates.isEmpty()) return "Номер «$requestedNumber» не найден у контакта «$query». Звонок не выполнялся."
+            val contacts = candidates.distinctBy { it.contactId }
+            if (contacts.size > 1) {
+                return "Нашёл несколько контактов по запросу «$query»:\n" +
+                    contacts.joinToString("\n") { contact ->
+                        val numbers = candidates.filter { it.contactId == contact.contactId }.joinToString(", ") { it.number }
+                        "${contact.name}: $numbers"
+                    } + "\nУточни, кому именно позвонить. Звонок не выполнялся."
+            }
+            if (candidates.size > 1) {
+                return "У контакта «${contacts.single().name}» несколько номеров: " +
+                    candidates.map { it.number }.joinToString(", ") + ". Уточни нужный номер. Звонок не выполнялся."
+            }
+            candidates.single()
         }
-        if (candidates.isEmpty()) {
-            return "Номер «$requestedNumber» не найден у контакта «$query». Звонок не выполнялся."
-        }
-
-        val contacts = candidates.distinctBy { it.contactId }
-        if (contacts.size > 1) {
-            return "Нашёл несколько контактов по запросу «$query»:\n" +
-                contacts.joinToString("\n") { contact ->
-                    val numbers = candidates.filter { it.contactId == contact.contactId }
-                        .joinToString(", ") { it.number }
-                    "${contact.name}: $numbers"
-                } +
-                "\nУточни, кому именно позвонить. Звонок не выполнялся."
-        }
-        if (candidates.size > 1) {
-            return "У контакта «${contacts.single().name}» несколько номеров: " +
-                candidates.map { it.number }.joinToString(", ") +
-                ". Уточни нужный номер. Звонок не выполнялся."
-        }
-
-        val candidate = candidates.single()
         ensurePermission(context, Manifest.permission.CALL_PHONE, REQUEST_CALL_PHONE, "совершение телефонных вызовов")?.let { return it }
         val intent = Intent(Intent.ACTION_CALL, Uri.fromParts("tel", candidate.number, null))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
         return "Начинаю звонок контакту «${candidate.name}» по номеру ${candidate.number}."
     }
-
     private fun getDeviceStatus(context: Context): String {
         val battery = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
