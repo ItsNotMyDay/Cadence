@@ -115,6 +115,7 @@ private fun CadeApp(initialPrompt: String = "") {
     var wakeWhenLocked by remember { mutableStateOf(prefs.getBoolean("wake_locked", false)) }
     var voiceStatus by remember { mutableStateOf("Голосовой вызов выключен") }
     var pendingConfirmation by remember { mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null) }
+    var exactAlarmRefresh by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(conversationId) { prefs.edit().putString("active_conversation_id", conversationId).apply() }
 
@@ -413,7 +414,7 @@ private fun CadeApp(initialPrompt: String = "") {
                                                 append("Ты Cade — помощник с доступом к инструментам Android на этом телефоне. ")
                                                 append("Не утверждай, что у тебя нет доступа к календарю, будильникам, таймеру или состоянию батареи: ")
                                                 append("для календаря используй list_calendar_events, для создания события create_calendar_event, ")
-                                                append("для будильника set_alarm, для таймера set_timer, для батареи get_device_status. ")
+                                                append("для будильника set_alarm и таймера set_timer используй фоновые функции Cade — не открывай приложение Часы и не повторяй уже успешный вызов; для батареи get_device_status. ")
                                                 append("Если инструмент вернул ошибку или запросил разрешение, честно сообщи именно результат. ")
                                                 append("Текущая дата и время телефона: ")
                                                 append(java.text.SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm:ss", Locale("ru"))
@@ -780,6 +781,38 @@ private fun CadeApp(initialPrompt: String = "") {
                     OutlinedTextField(endpoint, { endpoint = it }, label = { Text("API URL, например https://pc.tailnet.ts.net/v1") }, singleLine = true)
                     OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API-ключ (если требуется)") }, singleLine = true)
                     Text("Endpoint должен поддерживать /models и /chat/completions. Используй приватный VPN.", style = MaterialTheme.typography.bodySmall)
+                    Divider()
+                    Text("Фоновые будильники и таймеры", style = MaterialTheme.typography.titleSmall)
+                    val exactAlarmManager = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+                    val exactAlarmAllowed = remember(exactAlarmRefresh) {
+                        android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S ||
+                            exactAlarmManager.canScheduleExactAlarms()
+                    }
+                    Text(
+                        if (exactAlarmAllowed) "Точное фоновое срабатывание разрешено."
+                        else "Android пока не разрешил Cade точные будильники и таймеры.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (exactAlarmAllowed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!exactAlarmAllowed) {
+                        TextButton(onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                        android.net.Uri.parse("package:${context.packageName}")
+                                    )
+                                )
+                            }.onFailure {
+                                errorMessage = "Не удалось открыть настройки точных будильников: ${it.message}"
+                            }
+                        }) { Text("Разрешить точное срабатывание") }
+                    }
+                    TextButton(onClick = { exactAlarmRefresh++ }) { Text("Проверить доступ") }
+                    Text(
+                        "После выдачи доступа Cade будет ставить таймеры и будильники в фоне. В момент срабатывания появится уведомление со звуком; приложение Часы открываться не будет.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                     Divider()
                     Text("Разрешения Android", style = MaterialTheme.typography.titleSmall)
                     Text("Каждое разрешение можно выдать отдельно. Cade не включает доступ без твоего действия.", style = MaterialTheme.typography.bodySmall)
