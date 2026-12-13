@@ -147,34 +147,24 @@ private fun CadeApp(initialPrompt: String = "") {
                             errorMessage = null
                             scope.launch {
                                 try {
-                                    withContext(Dispatchers.IO) {
-                                        val msgJson = JSONArray().apply { history.forEach { put(JSONObject().put("role", it.role).put("content", it.text)) } }
-                                        val payload = JSONObject().put("model", model).put("messages", msgJson).put("stream", true)
-                                        val request = Request.Builder().url(endpoint.trimEnd('/') + "/chat/completions")
-                                            .header("Authorization", "Bearer " + apiKey)
-                                            .header("Content-Type", "application/json")
-                                            .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
-                                        client.newCall(request).execute().use { response ->
-                                            if (!response.isSuccessful) error("HTTP " + response.code + ": " + response.body?.string().orEmpty().take(300))
-                                            val source = response.body?.source() ?: error("Пустой ответ")
-                                            while (!source.exhausted()) {
-                                                val line = source.readUtf8Line() ?: break
-                                                if (!line.startsWith("data:")) continue
-                                                val data = line.removePrefix("data:").trim()
-                                                if (data == "[DONE]") break
-                                                val delta = runCatching {
-                                                    JSONObject(data).getJSONArray("choices").optJSONObject(0)?.optJSONObject("delta")?.optString("content").orEmpty()
-                                                }.getOrDefault("")
-                                                if (delta.isNotEmpty()) withContext(Dispatchers.Main) {
-                                                    val copy = messages.toMutableList()
-                                                    val last = copy.last()
-                                                    copy[copy.lastIndex] = last.copy(text = last.text + delta)
-                                                    messages = copy
-                                                }
-                                            }
+                                    ToolCallingClient.complete(
+                                        context = context,
+                                        client = client,
+                                        endpoint = endpoint,
+                                        apiKey = apiKey,
+                                        model = model,
+                                        history = history.map { CadeChatTurn(it.role, it.text) }
+                                    ) { delta ->
+                                        withContext(Dispatchers.Main) {
+                                            val copy = messages.toMutableList()
+                                            val last = copy.last()
+                                            copy[copy.lastIndex] = last.copy(text = last.text + delta)
+                                            messages = copy
                                         }
                                     }
-                                } catch (e: Throwable) { errorMessage = e.message ?: "Ошибка подключения" }
+                                } catch (e: Throwable) {
+                                    errorMessage = e.message ?: "Ошибка выполнения"
+                                }
                                 busy = false
                             }
                         }) { Icon(Icons.Default.Send, contentDescription = "Отправить") }
