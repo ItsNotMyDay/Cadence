@@ -12,6 +12,7 @@ import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
 import android.provider.CalendarContract
+import android.provider.AlarmClock
 import android.provider.ContactsContract
 import android.net.Uri
 import android.text.format.DateFormat
@@ -43,9 +44,9 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
         put(tool("search_notes", "Найти локальные заметки по словам в заголовке или тексте.",
             """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
-        put(tool("set_alarm", "Установить фоновый будильник средствами Cade. Не открывает приложение Часы. Используй day_offset=1 для завтра; без day_offset ставится ближайшее будущее время.",
-            """{"type":"object","properties":{"hour":{"type":"integer","minimum":0,"maximum":23},"minute":{"type":"integer","minimum":0,"maximum":59},"day_offset":{"type":"integer","minimum":0,"maximum":7},"label":{"type":"string"}},"required":["hour","minute"]}"""))
-        put(tool("set_timer", "Установить фоновый таймер средствами Cade. Не открывает приложение Часы; срабатывает уведомлением со звуком.",
+        put(tool("set_alarm", "Установить будильник через системное приложение Часы. Передавай час и минуты; попроси систему не показывать промежуточный экран.",
+            """{"type":"object","properties":{"hour":{"type":"integer","minimum":0,"maximum":23},"minute":{"type":"integer","minimum":0,"maximum":59},"label":{"type":"string"}},"required":["hour","minute"]}"""))
+        put(tool("set_timer", "Запустить таймер через системное приложение Часы, попросив систему не показывать промежуточный экран.",
             """{"type":"object","properties":{"seconds":{"type":"integer","minimum":1,"maximum":86400},"label":{"type":"string"}},"required":["seconds"]}"""))
         put(tool("schedule_reminder", "Создать локальное уведомление Cade на указанное время Unix milliseconds. Требуется разрешение на уведомления.",
             """{"type":"object","properties":{"title":{"type":"string"},"message":{"type":"string"},"at_epoch_ms":{"type":"integer"}},"required":["title","at_epoch_ms"]}"""))
@@ -238,77 +239,46 @@ object AndroidToolRegistry {
     private fun setAlarm(context: Context, args: JSONObject): String {
         val hour = args.getInt("hour")
         val minute = args.getInt("minute")
-        val dayOffset = args.optInt("day_offset", -1)
-        require(hour in 0..23 && minute in 0..59) { "Некорректное время." }
-        require(dayOffset in -1..7) { "День будильника должен быть от сегодня до семи дней вперёд." }
-
-        val now = System.currentTimeMillis()
-        val target = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, minute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            if (dayOffset >= 0) {
-                add(Calendar.DAY_OF_YEAR, dayOffset)
-            } else if (timeInMillis <= now) {
-                add(Calendar.DAY_OF_YEAR, 1)
-            }
-        }
-        require(target.timeInMillis > now) { "Указанное время уже прошло. Уточни дату будильника." }
+        require(hour in 0..23 && minute in 0..59) { "Некорректное время будильника." }
         val label = args.optString("label").trim().ifBlank { "Будильник Cade" }
-        val at = target.timeInMillis
-        return scheduleBackgroundAlarm(
-            context, "alarm-${UUID.randomUUID()}", "Будильник Cade", label, at, "alarm",
-            "Фоновый будильник установлен на ${DateFormat.format("dd.MM.yyyy HH:mm", Date(at))}. Приложение Часы не открывалось."
-        )
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, hour)
+            putExtra(AlarmClock.EXTRA_MINUTES, minute)
+            putExtra(AlarmClock.EXTRA_MESSAGE, label)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (intent.resolveActivity(context.packageManager) == null) {
+            return "В Android не найдено приложение, которое умеет устанавливать системные будильники."
+        }
+        return try {
+            context.startActivity(intent)
+            "Передал системному приложению Часы команду установить будильник на %02d:%02d («%s»). Cade попросил не показывать экран настройки.".format(hour, minute, label)
+        } catch (e: Exception) {
+            "Не удалось передать будильник системному приложению Часы из фонового режима: ${e.message ?: e.javaClass.simpleName}. Открой Cade и повтори запрос."
+        }
     }
 
     private fun setTimer(context: Context, args: JSONObject): String {
         val seconds = args.getInt("seconds")
         require(seconds in 1..86400) { "Таймер должен быть от 1 секунды до 24 часов." }
-        val label = args.optString("label").trim().ifBlank { "Время вышло" }
-        val at = System.currentTimeMillis() + seconds * 1000L
-        return scheduleBackgroundAlarm(
-            context, "timer-${UUID.randomUUID()}", "Таймер Cade завершён", label, at, "timer",
-            "Фоновый таймер на $seconds сек. запущен. Приложение Часы не открывалось."
-        )
-    }
-
-    private fun scheduleBackgroundAlarm(
-        context: Context,
-        id: String,
-        title: String,
-        message: String,
-        atMillis: Long,
-        kind: String,
-        successText: String
-    ): String {
-        ensurePermission(context, Manifest.permission.POST_NOTIFICATIONS, 7103, "показ уведомлений")?.let { return it }
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
-            return "Не удалось запланировать точный фоновый сигнал: Android ещё не разрешил Cade доступ «Будильники и напоминания». Открой настройки Cade → «Фоновые будильники и таймеры» → «Разрешить точное срабатывание», включи доступ и повтори запрос. Приложение Часы не запускалось."
+        val label = args.optString("label").trim().ifBlank { "Таймер Cade" }
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+            putExtra(AlarmClock.EXTRA_MESSAGE, label)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-
-        val item = JSONObject()
-            .put("id", id)
-            .put("title", title)
-            .put("message", message)
-            .put("at_epoch_ms", atMillis)
-            .put("kind", kind)
-            .put("exact", true)
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val reminders = JSONArray(prefs.getString("reminders", "[]"))
-        reminders.put(item)
-        prefs.edit().putString("reminders", reminders.toString()).apply()
+        if (intent.resolveActivity(context.packageManager) == null) {
+            return "В Android не найдено приложение, которое умеет запускать системные таймеры."
+        }
         return try {
-            ReminderScheduler.scheduleExact(context, id, title, message, atMillis, kind)
-            "$successText Будет показано уведомление Cade со звуком."
+            context.startActivity(intent)
+            "Передал системному приложению Часы команду запустить таймер на $seconds сек. («$label»). Cade попросил не показывать экран настройки."
         } catch (e: Exception) {
-            ReminderScheduler.remove(context, id)
-            "Не удалось создать фоновый сигнал: ${e.message ?: e.javaClass.simpleName}"
+            "Не удалось передать таймер системному приложению Часы из фонового режима: ${e.message ?: e.javaClass.simpleName}. Открой Cade и повтори запрос."
         }
     }
-
 
     private fun scheduleReminder(context: Context, args: JSONObject): String {
         ensurePermission(context, Manifest.permission.POST_NOTIFICATIONS, 7103, "показ уведомлений")?.let { return it }
