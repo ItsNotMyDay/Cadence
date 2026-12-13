@@ -1,6 +1,6 @@
 # Cade — Android AI Assistant
 
-Standalone Android client for a self-hosted OpenAI-compatible LLM endpoint (initially Strata).
+Standalone Android client for Cade Gateway, which securely proxies requests to Strata running on the PC.
 
 ## Current features
 - Native Compose chat, model discovery and streaming chat completions.
