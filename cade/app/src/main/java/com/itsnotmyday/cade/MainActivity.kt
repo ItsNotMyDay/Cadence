@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -80,6 +81,7 @@ private fun CadeApp(initialPrompt: String = "") {
     var wakeWhenMinimized by remember { mutableStateOf(prefs.getBoolean("wake_minimized", false)) }
     var wakeWhenLocked by remember { mutableStateOf(prefs.getBoolean("wake_locked", false)) }
     var voiceStatus by remember { mutableStateOf("Голосовой вызов выключен") }
+    var pendingConfirmation by remember { mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null) }
 
     val tts = remember { TextToSpeech(context) {} }
     DisposableEffect(tts) { onDispose { tts.shutdown() } }
@@ -186,6 +188,17 @@ private fun CadeApp(initialPrompt: String = "") {
                                                 .put(JSONObject().put("type", "text").put("text", message.text))
                                                 .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", message.imageData)))
                                             CadeChatTurn(message.role, content)
+                                        },
+                                        confirmAction = { prompt ->
+                                            val decision = CompletableDeferred<Boolean>()
+                                            withContext(Dispatchers.Main.immediate) { pendingConfirmation = prompt to decision }
+                                            try {
+                                                decision.await()
+                                            } finally {
+                                                withContext(Dispatchers.Main.immediate) {
+                                                    if (pendingConfirmation?.second === decision) pendingConfirmation = null
+                                                }
+                                            }
                                         }
                                     ) { delta ->
                                         withContext(Dispatchers.Main) {
@@ -234,6 +247,19 @@ private fun CadeApp(initialPrompt: String = "") {
                 errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp)) }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
+        }
+        pendingConfirmation?.let { request ->
+            AlertDialog(
+                onDismissRequest = { request.second.complete(false) },
+                title = { Text("Подтверди действие") },
+                text = { Text(request.first) },
+                confirmButton = {
+                    Button(onClick = { request.second.complete(true) }) { Text("Подтвердить") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { request.second.complete(false) }) { Text("Отмена") }
+                }
+            )
         }
         if (settings) AlertDialog(
             onDismissRequest = { settings = false },
