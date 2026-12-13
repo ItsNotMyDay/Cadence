@@ -4,6 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -19,6 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VolumeUp
@@ -41,7 +47,7 @@ import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private data class ChatMessage(val role: String, val text: String)
+private data class ChatMessage(val role: String, val text: String, val imageData: String? = null)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,6 +72,7 @@ private fun CadeApp(initialPrompt: String = "") {
     var models by remember { mutableStateOf(listOf<String>()) }
     var messages by remember { mutableStateOf(listOf<ChatMessage>()) }
     var input by remember { mutableStateOf(initialPrompt) }
+    var pendingImageData by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var settings by remember { mutableStateOf(endpoint.isBlank()) }
@@ -80,6 +87,16 @@ private fun CadeApp(initialPrompt: String = "") {
     val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!spoken.isNullOrBlank()) input = spoken
+    }
+    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            val encoded = withContext(Dispatchers.IO) { encodeImage(context, uri) }
+            pendingImageData = encoded
+            if (encoded == null) errorMessage = "Не удалось прочитать изображение."
+        }
+    }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
+        if (bitmap != null) scope.launch { pendingImageData = withContext(Dispatchers.Default) { encodeBitmap(bitmap) } }
     }
     val micPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -121,7 +138,16 @@ private fun CadeApp(initialPrompt: String = "") {
             },
             bottomBar = {
                 Surface(tonalElevation = 4.dp) {
-                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        if (pendingImageData != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Фото прикреплено", color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { pendingImageData = null }) { Text("Убрать") }
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { galleryLauncher.launch("image/*") }, enabled = !busy) { Icon(Icons.Default.Image, contentDescription = "Выбрать фото") }
+                        IconButton(onClick = { cameraLauncher.launch(null) }, enabled = !busy) { Icon(Icons.Default.CameraAlt, contentDescription = "Сделать фото") }
                         BasicTextField(
                             value = input, onValueChange = { input = it },
                             modifier = Modifier.weight(1f).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(22.dp)).padding(14.dp),
@@ -138,10 +164,12 @@ private fun CadeApp(initialPrompt: String = "") {
                                 speechLauncher.launch(intent)
                             } else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }) { Icon(Icons.Default.Mic, contentDescription = "Голосовой ввод") }
-                        IconButton(enabled = input.isNotBlank() && !busy, onClick = {
-                            val prompt = input.trim()
+                        IconButton(enabled = (input.isNotBlank() || pendingImageData != null) && !busy, onClick = {
+                            val prompt = input.trim().ifBlank { if (pendingImageData != null) "Посмотри на это фото и опиши, что на нём." else "" }
+                            val attachedImage = pendingImageData
                             input = ""
-                            val history = messages + ChatMessage("user", prompt)
+                            pendingImageData = null
+                            val history = messages + ChatMessage("user", prompt, attachedImage)
                             messages = history + ChatMessage("assistant", "")
                             busy = true
                             errorMessage = null
@@ -153,7 +181,12 @@ private fun CadeApp(initialPrompt: String = "") {
                                         endpoint = endpoint,
                                         apiKey = apiKey,
                                         model = model,
-                                        history = history.map { CadeChatTurn(it.role, it.text) }
+                                                                                history = history.map { message ->
+                                            val content: Any = if (message.imageData == null) message.text else JSONArray()
+                                                .put(JSONObject().put("type", "text").put("text", message.text))
+                                                .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", message.imageData)))
+                                            CadeChatTurn(message.role, content)
+                                        }
                                     ) { delta ->
                                         withContext(Dispatchers.Main) {
                                             val copy = messages.toMutableList()
@@ -168,6 +201,7 @@ private fun CadeApp(initialPrompt: String = "") {
                                 busy = false
                             }
                         }) { Icon(Icons.Default.Send, contentDescription = "Отправить") }
+                        }
                     }
                 }
             }
@@ -184,7 +218,10 @@ private fun CadeApp(initialPrompt: String = "") {
                     items(messages) { message ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (message.role == "user") Arrangement.End else Arrangement.Start) {
                             Surface(color = if (message.role == "user") Color(0xFF353044) else MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f, fill = false).fillMaxWidth(.88f)) {
-                                Text(message.text.ifBlank { if (busy) "…" else "" }, Modifier.padding(14.dp))
+                                Column(Modifier.padding(14.dp)) {
+                                    if (message.imageData != null) Text("📷 Фото", color = MaterialTheme.colorScheme.primary)
+                                    if (message.text.isNotBlank()) Text(message.text) else if (busy && message.role == "assistant") Text("…")
+                                }
                             }
                             if (message.role == "assistant" && message.text.isNotBlank()) {
                                 IconButton(onClick = { tts.language = Locale("ru", "RU"); tts.speak(message.text, TextToSpeech.QUEUE_FLUSH, null, "cade-response") }) {
@@ -257,4 +294,19 @@ private fun CadeApp(initialPrompt: String = "") {
             dismissButton = { TextButton(onClick = { settings = false }) { Text("Отмена") } }
         )
     }
+}
+
+private fun encodeImage(context: Context, uri: Uri): String? {
+    val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return null
+    return encodeBitmap(bitmap)
+}
+
+private fun encodeBitmap(source: Bitmap): String {
+    val maxSide = 1280
+    val scale = minOf(1f, maxSide.toFloat() / maxOf(source.width, source.height))
+    val bitmap = if (scale < 1f) Bitmap.createScaledBitmap(source, (source.width * scale).toInt().coerceAtLeast(1), (source.height * scale).toInt().coerceAtLeast(1), true) else source
+    val output = java.io.ByteArrayOutputStream()
+    bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output)
+    if (bitmap !== source) bitmap.recycle()
+    return "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
 }
