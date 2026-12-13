@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
@@ -194,9 +195,94 @@ private fun CadeApp(initialPrompt: String = "") {
     val tts = remember { TextToSpeech(context) {} }
     DisposableEffect(tts) { onDispose { tts.shutdown() } }
 
+
+    val submitMessage: (String?) -> Unit = submit@{ recognizedText ->
+        if (busy) return@submit
+        val sourceText = recognizedText ?: input
+        val prompt = sourceText.trim().ifBlank {
+            if (pendingImageData != null) "Посмотри на это фото и опиши, что на нём." else ""
+        }
+        val attachedImage = pendingImageData
+        if (prompt.isBlank() && attachedImage == null) return@submit
+        input = ""
+        pendingImageData = null
+        val historyMessages = messages + ChatMessage("user", prompt, attachedImage)
+        val visibleMessages = historyMessages + ChatMessage("assistant", "")
+        messages = visibleMessages
+        busy = true
+        errorMessage = null
+
+        val toolHistory = buildList {
+            add(CadeChatTurn("system", buildString {
+                append("Ты Cade — помощник с доступом к инструментам Android на этом телефоне. ")
+                append("Не утверждай, что у тебя нет доступа к календарю, будильникам, таймерам или состоянию батареи: ")
+                append("для календаря используй list_calendar_events, для создания события create_calendar_event, ")
+                append("для будильника set_alarm и таймера set_timer используй системное приложение Часы и проси его пропустить промежуточный экран; для батареи get_device_status. ")
+                append("Для звонка человеку используй call_contact по имени из контактов. Никогда не звони без отдельного подтверждения; при нескольких совпадениях попроси уточнить контакт, а если у него несколько номеров — передай выбранный номер в phone_number. ")
+                append("Если инструмент вернул ошибку или запросил разрешение, честно сообщи именно результат. ")
+                append("Текущая дата и время телефона: ")
+                append(java.text.SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm:ss", Locale("ru")).format(java.util.Date()))
+                append("; часовой пояс: ")
+                append(java.util.TimeZone.getDefault().id)
+                append(". Используй это время для вопросов о сегодняшней дате и дне недели.")
+            }))
+            if (memoryEnabled && !incognito) {
+                val recalled = CadeMemoryStore.findRelevant(context, prompt, conversationId)
+                if (recalled.isNotBlank()) add(CadeChatTurn("system",
+                    "Ниже — фрагменты прошлых обычных чатов, найденные локально по теме текущего сообщения. Используй их только как контекст, не считай безусловно актуальными фактами:\\n" + recalled))
+            }
+            addAll(historyMessages.map { message ->
+                val content: Any = if (message.imageData == null) message.text else JSONArray()
+                    .put(JSONObject().put("type", "text").put("text", message.text))
+                    .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", message.imageData)))
+                CadeChatTurn(message.role, content)
+            })
+        }
+        val historyJson = JSONArray().apply {
+            toolHistory.forEach { turn ->
+                put(JSONObject().put("role", turn.role).put("content", turn.content))
+            }
+        }
+        val displayJson = JSONArray().apply {
+            visibleMessages.forEach { message ->
+                put(JSONObject().put("role", message.role).put("text", message.text)
+                    .put("has_image", message.imageData != null))
+            }
+        }
+        val request = JSONObject()
+            .put("endpoint", endpoint.trim().trimEnd('/'))
+            .put("api_key", apiKey)
+            .put("model", model)
+            .put("conversation_id", conversationId)
+            .put("memory_enabled", memoryEnabled)
+            .put("incognito", incognito)
+            .put("history", historyJson)
+            .put("display_messages", displayJson)
+        try {
+            CadeResponseService.enqueue(context, request)
+        } catch (e: Throwable) {
+            busy = false
+            errorMessage = e.message ?: "Не удалось запустить фоновый ответ."
+            responsePrefs.edit()
+                .putString(CadeResponseService.KEY_CONVERSATION_ID, conversationId)
+                .putString(CadeResponseService.KEY_DISPLAY_MESSAGES, displayJson.toString())
+                .putString(CadeResponseService.KEY_STATUS, "error")
+                .putBoolean(CadeResponseService.KEY_RUNNING, false)
+                .putString(CadeResponseService.KEY_ERROR, errorMessage)
+                .apply()
+        }
+    }
+
+    LaunchedEffect(initialPrompt) {
+        if (initialPrompt.isNotBlank()) submitMessage(initialPrompt)
+    }
+
     val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!spoken.isNullOrBlank()) input = spoken
+        if (!spoken.isNullOrBlank()) {
+            input = spoken
+            submitMessage(spoken)
+        }
     }
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
@@ -434,77 +520,15 @@ private fun CadeApp(initialPrompt: String = "") {
                                 speechLauncher.launch(intent)
                             } else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }) { Icon(Icons.Default.Mic, contentDescription = "Голосовой ввод") }
-                        IconButton(enabled = (input.isNotBlank() || pendingImageData != null) && !busy, onClick = {
-                            val prompt = input.trim().ifBlank { if (pendingImageData != null) "Посмотри на это фото и опиши, что на нём." else "" }
-                            val attachedImage = pendingImageData
-                            input = ""
-                            pendingImageData = null
-                            val historyMessages = messages + ChatMessage("user", prompt, attachedImage)
-                            val visibleMessages = historyMessages + ChatMessage("assistant", "")
-                            messages = visibleMessages
-                            busy = true
-                            errorMessage = null
-
-                            val toolHistory = buildList {
-                                add(CadeChatTurn("system", buildString {
-                                    append("Ты Cade — помощник с доступом к инструментам Android на этом телефоне. ")
-                                    append("Не утверждай, что у тебя нет доступа к календарю, будильникам, таймерам или состоянию батареи: ")
-                                    append("для календаря используй list_calendar_events, для создания события create_calendar_event, ")
-                                    append("для будильника set_alarm и таймера set_timer используй системное приложение Часы и проси его пропустить промежуточный экран; для батареи get_device_status. ")
-                                    append("Для звонка человеку используй call_contact по имени из контактов. Никогда не звони без отдельного подтверждения; при нескольких совпадениях попроси уточнить контакт, а если у него несколько номеров — передай выбранный номер в phone_number. ")
-                                    append("Если инструмент вернул ошибку или запросил разрешение, честно сообщи именно результат. ")
-                                    append("Текущая дата и время телефона: ")
-                                    append(java.text.SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm:ss", Locale("ru")).format(java.util.Date()))
-                                    append("; часовой пояс: ")
-                                    append(java.util.TimeZone.getDefault().id)
-                                    append(". Используй это время для вопросов о сегодняшней дате и дне недели.")
-                                }))
-                                if (memoryEnabled && !incognito) {
-                                    val recalled = CadeMemoryStore.findRelevant(context, prompt, conversationId)
-                                    if (recalled.isNotBlank()) add(CadeChatTurn("system",
-                                        "Ниже — фрагменты прошлых обычных чатов, найденные локально по теме текущего сообщения. Используй их только как контекст, не считай безусловно актуальными фактами:\\n" + recalled))
-                                }
-                                addAll(historyMessages.map { message ->
-                                    val content: Any = if (message.imageData == null) message.text else JSONArray()
-                                        .put(JSONObject().put("type", "text").put("text", message.text))
-                                        .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", message.imageData)))
-                                    CadeChatTurn(message.role, content)
-                                })
+                        if (busy) {
+                            IconButton(onClick = { CadeResponseService.cancel(context, conversationId) }) {
+                                Icon(Icons.Default.Stop, contentDescription = "Остановить генерацию")
                             }
-                            val historyJson = JSONArray().apply {
-                                toolHistory.forEach { turn ->
-                                    put(JSONObject().put("role", turn.role).put("content", turn.content))
-                                }
-                            }
-                            val displayJson = JSONArray().apply {
-                                visibleMessages.forEach { message ->
-                                    put(JSONObject().put("role", message.role).put("text", message.text)
-                                        .put("has_image", message.imageData != null))
-                                }
-                            }
-                            val request = JSONObject()
-                                .put("endpoint", endpoint.trim().trimEnd('/'))
-                                .put("api_key", apiKey)
-                                .put("model", model)
-                                .put("conversation_id", conversationId)
-                                .put("memory_enabled", memoryEnabled)
-                                .put("incognito", incognito)
-                                .put("history", historyJson)
-                                .put("display_messages", displayJson)
-                            try {
-                                CadeResponseService.enqueue(context, request)
-                            } catch (e: Throwable) {
-                                busy = false
-                                errorMessage = e.message ?: "Не удалось запустить фоновый ответ."
-                                responsePrefs.edit()
-                                    .putString(CadeResponseService.KEY_CONVERSATION_ID, conversationId)
-                                    .putString(CadeResponseService.KEY_DISPLAY_MESSAGES, displayJson.toString())
-                                    .putString(CadeResponseService.KEY_STATUS, "error")
-                                    .putBoolean(CadeResponseService.KEY_RUNNING, false)
-                                    .putString(CadeResponseService.KEY_ERROR, errorMessage)
-                                    .apply()
-                            }
-                        }) { Icon(Icons.Default.Send, contentDescription = "Отправить") }
+                        } else {
+                            IconButton(enabled = (input.isNotBlank() || pendingImageData != null), onClick = {
+                                submitMessage(null)
+                            }) { Icon(Icons.Default.Send, contentDescription = "Отправить") }
+                        }
                         }
                     }
                 }
