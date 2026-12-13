@@ -46,6 +46,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 private data class ChatMessage(val role: String, val text: String, val imageData: String? = null)
@@ -71,7 +72,18 @@ private fun CadeApp(initialPrompt: String = "") {
     var apiKey by remember { mutableStateOf(prefs.getString("key", "") ?: "") }
     var model by remember { mutableStateOf("") }
     var models by remember { mutableStateOf(listOf<String>()) }
-    var messages by remember { mutableStateOf(listOf<ChatMessage>()) }
+    var memoryEnabled by remember { mutableStateOf(prefs.getBoolean("memory_enabled", false)) }
+    var showMemoryConsent by remember { mutableStateOf(!prefs.getBoolean("memory_consent_decided", false)) }
+    var showClearMemoryConfirm by remember { mutableStateOf(false) }
+    var incognito by remember { mutableStateOf(false) }
+    var conversationId by remember { mutableStateOf(prefs.getString("active_conversation_id", null) ?: UUID.randomUUID().toString()) }
+    var messages by remember {
+        mutableStateOf(
+            if (prefs.getBoolean("memory_enabled", false))
+                CadeMemoryStore.loadConversation(context, conversationId).map { ChatMessage(it.first, it.second) }
+            else emptyList()
+        )
+    }
     var input by remember { mutableStateOf(initialPrompt) }
     var pendingImageData by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -82,6 +94,8 @@ private fun CadeApp(initialPrompt: String = "") {
     var wakeWhenLocked by remember { mutableStateOf(prefs.getBoolean("wake_locked", false)) }
     var voiceStatus by remember { mutableStateOf("Голосовой вызов выключен") }
     var pendingConfirmation by remember { mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null) }
+
+    LaunchedEffect(conversationId) { prefs.edit().putString("active_conversation_id", conversationId).apply() }
 
     val tts = remember { TextToSpeech(context) {} }
     DisposableEffect(tts) { onDispose { tts.shutdown() } }
@@ -130,6 +144,17 @@ private fun CadeApp(initialPrompt: String = "") {
                 TopAppBar(
                     title = { Column { Text("Cade"); Text(model.ifBlank { "Подключи модель" }, style = MaterialTheme.typography.labelSmall) } },
                     actions = {
+                        TextButton(onClick = {
+                            conversationId = UUID.randomUUID().toString()
+                            messages = emptyList()
+                            pendingImageData = null
+                        }, enabled = !busy) { Text("Новый чат") }
+                        TextButton(onClick = {
+                            conversationId = UUID.randomUUID().toString()
+                            messages = emptyList()
+                            pendingImageData = null
+                            incognito = !incognito
+                        }, enabled = !busy) { Text(if (incognito) "Инкогнито: вкл." else "Инкогнито") }
                         TextButton(onClick = { menu = true }) { Text("Модель") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             models.forEach { id -> DropdownMenuItem(text = { Text(id) }, onClick = { model = id; menu = false }) }
@@ -183,11 +208,18 @@ private fun CadeApp(initialPrompt: String = "") {
                                         endpoint = endpoint,
                                         apiKey = apiKey,
                                         model = model,
-                                                                                history = history.map { message ->
-                                            val content: Any = if (message.imageData == null) message.text else JSONArray()
-                                                .put(JSONObject().put("type", "text").put("text", message.text))
-                                                .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", message.imageData)))
-                                            CadeChatTurn(message.role, content)
+                                                                                history = buildList {
+                                            if (memoryEnabled && !incognito) {
+                                                val recalled = CadeMemoryStore.findRelevant(context, prompt, conversationId)
+                                                if (recalled.isNotBlank()) add(CadeChatTurn("system",
+                                                    "Ниже — фрагменты прошлых обычных чатов, найденные локально по теме текущего сообщения. Используй их только как контекст, не считай безусловно актуальными фактами:\\n" + recalled))
+                                            }
+                                            addAll(history.map { message ->
+                                                val content: Any = if (message.imageData == null) message.text else JSONArray()
+                                                    .put(JSONObject().put("type", "text").put("text", message.text))
+                                                    .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", message.imageData)))
+                                                CadeChatTurn(message.role, content)
+                                            })
                                         },
                                         confirmAction = { prompt ->
                                             val decision = CompletableDeferred<Boolean>()
@@ -210,6 +242,10 @@ private fun CadeApp(initialPrompt: String = "") {
                                     }
                                 } catch (e: Throwable) {
                                     errorMessage = e.message ?: "Ошибка выполнения"
+                                }
+                                if (memoryEnabled && !incognito) {
+                                    CadeMemoryStore.saveConversation(context, conversationId,
+                                        messages.map { it.role to it.text }.filter { it.second.isNotBlank() })
                                 }
                                 busy = false
                             }
@@ -248,6 +284,43 @@ private fun CadeApp(initialPrompt: String = "") {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         }
+        if (showMemoryConsent) AlertDialog(
+            onDismissRequest = {
+                memoryEnabled = false
+                prefs.edit().putBoolean("memory_enabled", false).putBoolean("memory_consent_decided", true).apply()
+                showMemoryConsent = false
+            },
+            title = { Text("Разрешить Cade использовать память?") },
+            text = { Text("Если включить память, Cade будет сохранять текст обычных переписок в закрытом хранилище приложения на этом телефоне и искать в них контекст для будущих ответов. Фотографии не сохраняются. Данные не отправляются в Strata или Gateway как отдельная синхронизация. В любой момент можно выключить память или удалить сохранённые записи. Для отдельных разговоров доступен режим инкогнито.") },
+            confirmButton = {
+                Button(onClick = {
+                    memoryEnabled = true
+                    prefs.edit().putBoolean("memory_enabled", true).putBoolean("memory_consent_decided", true).apply()
+                    showMemoryConsent = false
+                }) { Text("Разрешить память") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    memoryEnabled = false
+                    prefs.edit().putBoolean("memory_enabled", false).putBoolean("memory_consent_decided", true).apply()
+                    showMemoryConsent = false
+                }) { Text("Не разрешать") }
+            }
+        )
+        if (showClearMemoryConfirm) AlertDialog(
+            onDismissRequest = { showClearMemoryConfirm = false },
+            title = { Text("Удалить всю память?") },
+            text = { Text("Все сохранённые на этом телефоне переписки, используемые памятью, будут удалены без возможности восстановления.") },
+            confirmButton = {
+                Button(onClick = {
+                    CadeMemoryStore.clear(context)
+                    showClearMemoryConfirm = false
+                    messages = emptyList()
+                    conversationId = UUID.randomUUID().toString()
+                }) { Text("Удалить") }
+            },
+            dismissButton = { TextButton(onClick = { showClearMemoryConfirm = false }) { Text("Отмена") } }
+        )
         pendingConfirmation?.let { request ->
             AlertDialog(
                 onDismissRequest = { request.second.complete(false) },
@@ -266,6 +339,20 @@ private fun CadeApp(initialPrompt: String = "") {
             title = { Text("Настройки Cade") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Память Cade", style = MaterialTheme.typography.titleSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (memoryEnabled) "Память включена" else "Память выключена")
+                            Text("Локальные записи: ${CadeMemoryStore.conversationCount(context)} чатов", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(checked = memoryEnabled, onCheckedChange = {
+                            memoryEnabled = it
+                            prefs.edit().putBoolean("memory_enabled", it).putBoolean("memory_consent_decided", true).apply()
+                        })
+                    }
+                    Text("При включении Cade сохраняет текст обычных чатов на этом телефоне и может находить в них полезные фрагменты. Фото не сохраняются. Инкогнито-чаты не читают и не пополняют память.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { showClearMemoryConfirm = true }) { Text("Удалить всю локальную память") }
+                    Divider()
                     Text("Подключение к Strata", style = MaterialTheme.typography.titleSmall)
                     OutlinedTextField(endpoint, { endpoint = it }, label = { Text("API URL, например https://pc.tailnet.ts.net/v1") }, singleLine = true)
                     OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API-ключ (если требуется)") }, singleLine = true)
