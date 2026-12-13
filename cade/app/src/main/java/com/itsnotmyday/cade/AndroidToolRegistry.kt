@@ -32,9 +32,9 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{"title":{"type":"string"},"content":{"type":"string"}},"required":["title","content"]}"""))
         put(tool("list_notes", "Показать сохранённые локальные заметки Cade.",
             """{"type":"object","properties":{} }"""))
-        put(tool("update_note", "Изменить заголовок и/или текст существующей заметки по ID.",
+        put(tool("update_note", "Изменить заметку после подтверждения пользователем.",
             """{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string"},"content":{"type":"string"}},"required":["id"]}"""))
-        put(tool("delete_note", "Удалить локальную заметку по ID.",
+        put(tool("delete_note", "Удалить заметку только после явного подтверждения пользователем.",
             """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
         put(tool("search_notes", "Найти локальные заметки по словам в заголовке или тексте.",
             """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
@@ -46,7 +46,7 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{"title":{"type":"string"},"message":{"type":"string"},"at_epoch_ms":{"type":"integer"}},"required":["title","at_epoch_ms"]}"""))
         put(tool("list_reminders", "Показать запланированные локальные напоминания Cade.",
             """{"type":"object","properties":{} }"""))
-        put(tool("cancel_reminder", "Отменить локальное напоминание по ID.",
+        put(tool("cancel_reminder", "Отменить напоминание только после явного подтверждения пользователем.",
             """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
         put(tool("create_task", "Сохранить задачу локально в Cade, при необходимости указать срок в Unix milliseconds.",
             """{"type":"object","properties":{"title":{"type":"string"},"details":{"type":"string"},"due_epoch_ms":{"type":"integer"}},"required":["title"]}"""))
@@ -54,7 +54,7 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{"include_completed":{"type":"boolean"}}}"""))
         put(tool("complete_task", "Отметить локальную задачу выполненной по ID.",
             """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
-        put(tool("delete_task", "Удалить локальную задачу по ID.",
+        put(tool("delete_task", "Удалить задачу только после явного подтверждения пользователем.",
             """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
         put(tool("create_calendar_event", "Открыть системный календарь для подтверждения создания события.",
             """{"type":"object","properties":{"title":{"type":"string"},"start_epoch_ms":{"type":"integer"},"end_epoch_ms":{"type":"integer"},"description":{"type":"string"}},"required":["title","start_epoch_ms","end_epoch_ms"]}"""))
@@ -76,7 +76,7 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{"package_name":{"type":"string"}},"required":["package_name"]}"""))
         put(tool("open_camera", "Открыть стандартную камеру Android. Съёмка и сохранение контролируются пользователем.",
             """{"type":"object","properties":{} }"""))
-        put(tool("share_text", "Открыть системное меню отправки текста в другое приложение.",
+        put(tool("share_text", "Перед передачей текста показать пользователю диалог подтверждения, затем открыть системное меню отправки.",
             """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"""))
     }
 
@@ -84,6 +84,36 @@ object AndroidToolRegistry {
         .put("type", "function")
         .put("function", JSONObject().put("name", name).put("description", description)
             .put("parameters", JSONObject(parameters)))
+
+    fun confirmationPrompt(context: Context, name: String, args: JSONObject): String? {
+        val id = args.optString("id")
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return when (name) {
+            "delete_note", "update_note" -> {
+                val notes = JSONArray(prefs.getString("notes", "[]"))
+                val note = (0 until notes.length()).map { notes.getJSONObject(it) }.firstOrNull { it.optString("id") == id }
+                    ?: return null
+                if (name == "delete_note") "Удалить заметку «${note.optString("title")}»? Это действие нельзя отменить."
+                else "Изменить заметку «${note.optString("title")}»?\n" +
+                    listOfNotNull(args.optString("title").takeIf { args.has("title") }?.let { "Новый заголовок: $it" },
+                        args.optString("content").takeIf { args.has("content") }?.let { "Новый текст: $it" }).joinToString("\\n")
+            }
+            "delete_task" -> {
+                val tasks = JSONArray(prefs.getString("tasks", "[]"))
+                val task = (0 until tasks.length()).map { tasks.getJSONObject(it) }.firstOrNull { it.optString("id") == id }
+                    ?: return null
+                "Удалить задачу «${task.optString("title")}»? Это действие нельзя отменить."
+            }
+            "cancel_reminder" -> {
+                val reminders = JSONArray(prefs.getString("reminders", "[]"))
+                val reminder = (0 until reminders.length()).map { reminders.getJSONObject(it) }.firstOrNull { it.optString("id") == id }
+                    ?: return null
+                "Отменить напоминание «${reminder.optString("title")}»?"
+            }
+            "share_text" -> "Передать текст в другое приложение?\n\n${args.optString("text").take(700)}"
+            else -> null
+        }
+    }
 
     fun execute(context: Context, name: String, args: JSONObject): String {
         return try {
