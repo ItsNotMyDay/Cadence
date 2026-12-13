@@ -20,6 +20,7 @@ object ToolCallingClient {
         apiKey: String,
         model: String,
         history: List<CadeChatTurn>,
+        confirmAction: suspend (String) -> Boolean,
         onDelta: suspend (String) -> Unit
     ) {
         val turns = JSONArray().apply {
@@ -85,9 +86,17 @@ object ToolCallingClient {
                     .put("id", id)
                     .put("type", "function")
                     .put("function", JSONObject().put("name", call.name).put("arguments", call.arguments.toString())))
-                val result = runCatching {
-                    AndroidToolRegistry.execute(context, call.name, JSONObject(call.arguments.toString()))
-                }.getOrElse { "Ошибка инструмента: ${it.message ?: "неизвестная ошибка"}" }
+                val result = try {
+                    val args = JSONObject(call.arguments.toString())
+                    val confirmation = AndroidToolRegistry.confirmationPrompt(context, call.name, args)
+                    if (confirmation != null && !confirmAction(confirmation)) {
+                        "Пользователь отклонил действие. Никаких изменений не выполнено."
+                    } else {
+                        AndroidToolRegistry.execute(context, call.name, args)
+                    }
+                } catch (e: Exception) {
+                    "Ошибка инструмента: ${e.message ?: "неизвестная ошибка"}"
+                }
                 results.add(id to result)
             }
             turns.put(JSONObject()
