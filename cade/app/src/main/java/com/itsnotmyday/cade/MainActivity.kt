@@ -409,6 +409,19 @@ private fun CadeApp(initialPrompt: String = "") {
                                         apiKey = apiKey,
                                         model = model,
                                                                                 history = buildList {
+                                            add(CadeChatTurn("system", buildString {
+                                                append("Ты Cade — помощник с доступом к инструментам Android на этом телефоне. ")
+                                                append("Не утверждай, что у тебя нет доступа к календарю, будильникам, таймеру или состоянию батареи: ")
+                                                append("для календаря используй list_calendar_events, для создания события create_calendar_event, ")
+                                                append("для будильника set_alarm, для таймера set_timer, для батареи get_device_status. ")
+                                                append("Если инструмент вернул ошибку или запросил разрешение, честно сообщи именно результат. ")
+                                                append("Текущая дата и время телефона: ")
+                                                append(java.text.SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm:ss", Locale("ru"))
+                                                    .format(java.util.Date()))
+                                                append("; часовой пояс: ")
+                                                append(java.util.TimeZone.getDefault().id)
+                                                append(". Используй это время для вопросов о сегодняшней дате и дне недели.")
+                                            }))
                                             if (memoryEnabled && !incognito) {
                                                 val recalled = CadeMemoryStore.findRelevant(context, prompt, conversationId)
                                                 if (recalled.isNotBlank()) add(CadeChatTurn("system",
