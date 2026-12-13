@@ -20,6 +20,7 @@ Cade exposes native tools to models that support OpenAI-compatible function/tool
 - `create_calendar_event`: opens the system calendar event form; the user confirms saving.
 - `open_calendar` / `list_calendar_events`: open the calendar or read events in a requested date range. Reading requires the Android runtime permission; the first call requests access and the model must retry after the user responds.
 - `search_contacts`: search contacts by name and return matching phone numbers. Requires the Android runtime contacts permission, requested by Android on first use.
+- `call_contact`: place a phone call to a contact by name. Cade must resolve exactly one contact and one phone number, show a separate confirmation with the name and number, then request the Android `CALL_PHONE` runtime permission if needed. If the name or number is ambiguous, no call is made and Cade asks the user to clarify.
 - `get_device_status`: report battery level/charging and active network transport without accessing personal data.
 - `search_web`: opens Android's web search provider/browser.
 - `list_apps` / `open_app`: discover and launch installed apps, subject to Android package-visibility rules.
@@ -28,7 +29,7 @@ Cade exposes native tools to models that support OpenAI-compatible function/tool
 - `open_camera`: opens the camera app; capture and saving remain user-controlled.
 - `share_text`: opens Android's share chooser.
 
-The assistant can invoke multiple tools in sequence, then continue its response with the results. Tool execution is capped at five rounds per user message. Cade does not silently send messages, grant permissions, create calendar entries without confirmation, or bypass Android security. Calendar and contacts are read only after the user grants Android's runtime permission. The contacts permission gives the app access to the device address book while granted; Cade only returns up to ten matches for the requested name. Notes are currently local to this installation and are not synced to Gateway/Strata.
+The assistant can invoke multiple tools in sequence, then continue its response with the results. Tool execution is capped at five rounds per user message. Cade does not silently send messages or place calls, grant permissions, create calendar entries without confirmation, or bypass Android security. Calendar and contacts are read only after the user grants Android's runtime permission. The contacts permission gives the app access to the device address book while granted; Cade only returns up to ten matches for the requested name. Notes are currently local to this installation and are not synced to Gateway/Strata.
 
 Tool support depends on the selected model and the OpenAI-compatible server accepting the `tools` field and streaming `tool_calls`. Models without function-calling support may return an API error rather than executing tools.
 
