@@ -59,6 +59,19 @@ import java.util.concurrent.TimeUnit
 
 private data class ChatMessage(val role: String, val text: String, val imageData: String? = null)
 
+private fun restartWakeWordServiceIfEnabled(context: Context) {
+    val prefs = context.getSharedPreferences("cade", Context.MODE_PRIVATE)
+    val enabled = prefs.getBoolean("wake_minimized", false) || prefs.getBoolean("wake_locked", false)
+    val microphoneGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    val isGenerating = context.getSharedPreferences(CadeResponseService.PREFS, Context.MODE_PRIVATE)
+        .getBoolean(CadeResponseService.KEY_RUNNING, false)
+    if (enabled && microphoneGranted && !isGenerating) {
+        runCatching { ContextCompat.startForegroundService(context, Intent(context, WakeWordService::class.java)) }
+    } else if (!enabled) {
+        context.stopService(Intent(context, WakeWordService::class.java))
+    }
+}
+
 private fun loadBackgroundConversation(context: Context, conversationId: String): List<ChatMessage>? {
     val prefs = context.getSharedPreferences(CadeResponseService.PREFS, Context.MODE_PRIVATE)
     if (prefs.getString(CadeResponseService.KEY_CONVERSATION_ID, null) != conversationId) return null
@@ -245,6 +258,7 @@ private fun CadeApp(
     val tts = remember { TextToSpeech(context) {} }
     DisposableEffect(tts) { onDispose { tts.shutdown() } }
 
+    var queuedVoiceMessage by remember { mutableStateOf<String?>(null) }
     var pendingCallPermissionPrompt by remember { mutableStateOf<String?>(null) }
     var approvedCallPermissionPrompt by remember { mutableStateOf<String?>(null) }
     var pendingCallNeedsContacts by remember { mutableStateOf(true) }
@@ -366,7 +380,6 @@ private fun CadeApp(
         }
     }
 
-    var queuedVoiceMessage by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(approvedCallPermissionPrompt) {
         val prompt = approvedCallPermissionPrompt ?: return@LaunchedEffect
         approvedCallPermissionPrompt = null
@@ -382,10 +395,11 @@ private fun CadeApp(
 
     val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!spoken.isNullOrBlank()) {
+        if (result.resultCode == android.app.Activity.RESULT_OK && !spoken.isNullOrBlank()) {
             input = spoken
             submitMessage(spoken)
         }
+        restartWakeWordServiceIfEnabled(context)
     }
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
@@ -405,7 +419,38 @@ private fun CadeApp(
                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Слушаю")
             }
             speechLauncher.launch(intent)
-        } else errorMessage = "Для голосового ввода нужен доступ к микрофону."
+        } else {
+            errorMessage = "Для голосового ввода нужен доступ к микрофону."
+            restartWakeWordServiceIfEnabled(context)
+        }
+    }
+    val startVoiceCapture: () -> Unit = {
+        context.stopService(Intent(context, WakeWordService::class.java))
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Слушаю")
+            }
+            speechLauncher.launch(intent)
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    LaunchedEffect(pendingVoiceMode) {
+        val mode = pendingVoiceMode ?: return@LaunchedEffect
+        if (mode == WakeWordService.MODE_NEW_CHAT_AND_DICTATE) {
+            conversationId = UUID.randomUUID().toString()
+            messages = emptyList()
+            input = ""
+            pendingImageData = null
+            errorMessage = null
+            incognito = false
+            scope.launch { drawerState.close() }
+        }
+        kotlinx.coroutines.delay(300)
+        startVoiceCapture()
+        onVoiceModeHandled()
     }
     val wakePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val microphoneGranted = grants[Manifest.permission.RECORD_AUDIO] == true ||
@@ -613,16 +658,9 @@ private fun CadeApp(
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
                             decorationBox = { inner -> Box { if (input.isEmpty()) Text("Напиши сообщение…"); inner() } }
                         )
-                        IconButton(enabled = !busy, onClick = {
-                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Слушаю")
-                                }
-                                speechLauncher.launch(intent)
-                            } else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }) { Icon(Icons.Default.Mic, contentDescription = "Голосовой ввод") }
+                        IconButton(enabled = !busy, onClick = { startVoiceCapture() }) {
+                            Icon(Icons.Default.Mic, contentDescription = "Голосовой ввод")
+                        }
                         if (busy) {
                             IconButton(onClick = { CadeResponseService.cancel(context, conversationId) }) {
                                 Icon(Icons.Default.Stop, contentDescription = "Остановить генерацию")
