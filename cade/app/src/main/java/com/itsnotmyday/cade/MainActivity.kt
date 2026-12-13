@@ -16,6 +16,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,6 +25,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.CameraAlt
@@ -35,6 +40,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CompletableDeferred
@@ -69,6 +75,7 @@ private fun CadeApp(initialPrompt: String = "") {
     val activity = context as ComponentActivity
     val prefs = remember { context.getSharedPreferences("cade", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val client = remember { OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build() }
     var endpoint by remember { mutableStateOf(prefs.getString("endpoint", "") ?: "") }
     var apiKey by remember { mutableStateOf(prefs.getString("key", "") ?: "") }
@@ -98,12 +105,48 @@ private fun CadeApp(initialPrompt: String = "") {
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var settings by remember { mutableStateOf(endpoint.isBlank()) }
     var menu by remember { mutableStateOf(false) }
+    var historySearch by remember { mutableStateOf("") }
+    var historyChats by remember { mutableStateOf(CadeMemoryStore.listConversations(context)) }
+    var openChatMenu by remember { mutableStateOf<String?>(null) }
+    var renameTarget by remember { mutableStateOf<CadeConversationSummary?>(null) }
+    var renameTitle by remember { mutableStateOf("") }
+    var deleteChatTarget by remember { mutableStateOf<CadeConversationSummary?>(null) }
     var wakeWhenMinimized by remember { mutableStateOf(prefs.getBoolean("wake_minimized", false)) }
     var wakeWhenLocked by remember { mutableStateOf(prefs.getBoolean("wake_locked", false)) }
     var voiceStatus by remember { mutableStateOf("Голосовой вызов выключен") }
     var pendingConfirmation by remember { mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null) }
 
     LaunchedEffect(conversationId) { prefs.edit().putString("active_conversation_id", conversationId).apply() }
+
+    val filteredHistory = historyChats.filter { chat ->
+        historySearch.isBlank() ||
+            chat.title.contains(historySearch, ignoreCase = true) ||
+            chat.preview.contains(historySearch, ignoreCase = true)
+    }
+
+    val createNewChat: () -> Unit = {
+        if (!busy) {
+            conversationId = UUID.randomUUID().toString()
+            messages = emptyList()
+            input = ""
+            pendingImageData = null
+            errorMessage = null
+            incognito = false
+            scope.launch { drawerState.close() }
+        }
+    }
+
+    val openSavedChat: (CadeConversationSummary) -> Unit = { chat ->
+        if (!busy && memoryEnabled) {
+            conversationId = chat.id
+            messages = CadeMemoryStore.loadConversation(context, chat.id).map { ChatMessage(it.first, it.second) }
+            pendingImageData = null
+            input = ""
+            errorMessage = null
+            incognito = false
+            scope.launch { drawerState.close() }
+        }
+    }
 
     val tts = remember { TextToSpeech(context) {} }
     DisposableEffect(tts) { onDispose { tts.shutdown() } }
@@ -147,27 +190,172 @@ private fun CadeApp(initialPrompt: String = "") {
     }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFB7A7FF), background = Color(0xFF111218), surface = Color(0xFF1B1D26))) {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = !busy,
+            drawerContent = {
+                ModalDrawerSheet(
+                    modifier = Modifier.fillMaxHeight().widthIn(max = 360.dp),
+                    drawerContainerColor = Color(0xFF1B1D26)
+                ) {
+                    Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("История чатов", style = MaterialTheme.typography.titleLarge)
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { scope.launch { drawerState.close() } }) { Text("Назад") }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            FilledTonalButton(onClick = createNewChat, enabled = !busy) {
+                                Icon(Icons.Default.Add, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Новый чат")
+                            }
+                        }
+                        OutlinedTextField(
+                            value = historySearch,
+                            onValueChange = { historySearch = it },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            singleLine = true,
+                            label = { Text("Поиск по чатам") }
+                        )
+                        when {
+                            !memoryEnabled -> {
+                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        "Чтобы сохранять и открывать историю, включи память Cade в настройках.",
+                                        modifier = Modifier.padding(24.dp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            filteredHistory.isEmpty() -> {
+                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        if (historyChats.isEmpty()) "Сохранённых чатов пока нет." else "По запросу ничего не найдено.",
+                                        modifier = Modifier.padding(24.dp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            else -> LazyColumn(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                items(filteredHistory, key = { it.id }) { chat ->
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (chat.id == conversationId && !incognito)
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f)
+                                                    .clickable(enabled = !busy) { openSavedChat(chat) }
+                                                    .padding(start = 12.dp, top = 10.dp, bottom = 10.dp)
+                                            ) {
+                                                Text(
+                                                    chat.title,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (chat.preview.isNotBlank()) {
+                                                    Text(
+                                                        chat.preview,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Text(
+                                                    formatChatDate(chat.updatedAt),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Box {
+                                                IconButton(onClick = { openChatMenu = chat.id }) {
+                                                    Icon(Icons.Default.MoreVert, contentDescription = "Действия с чатом")
+                                                }
+                                                DropdownMenu(
+                                                    expanded = openChatMenu == chat.id,
+                                                    onDismissRequest = { openChatMenu = null }
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = { Text("Переименовать") },
+                                                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                                        onClick = {
+                                                            renameTitle = chat.title
+                                                            renameTarget = chat
+                                                            openChatMenu = null
+                                                        }
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text("Удалить с телефона") },
+                                                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                                                        onClick = {
+                                                            deleteChatTarget = chat
+                                                            openChatMenu = null
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        ) {
         Scaffold(
             modifier = Modifier.imePadding(),
             topBar = {
                 TopAppBar(
-                    title = { Column { Text("Cade"); Text(model.ifBlank { "Подключи модель" }, style = MaterialTheme.typography.labelSmall) } },
+                    title = {
+                        Column {
+                            Text(
+                                "Cade",
+                                modifier = Modifier.clickable {
+                                    historyChats = CadeMemoryStore.listConversations(context)
+                                    scope.launch { drawerState.open() }
+                                }
+                            )
+                            Text(
+                                model.ifBlank { "Подключи модель" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.clickable(enabled = models.isNotEmpty()) { menu = true }
+                            )
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                models.forEach { id ->
+                                    DropdownMenuItem(text = { Text(id) }, onClick = { model = id; menu = false }) 
+                                }
+                            }
+                        }
+                    },
                     actions = {
-                        TextButton(onClick = {
-                            conversationId = UUID.randomUUID().toString()
-                            messages = emptyList()
-                            pendingImageData = null
-                        }, enabled = !busy) { Text("Новый чат") }
                         TextButton(onClick = {
                             conversationId = UUID.randomUUID().toString()
                             messages = emptyList()
                             pendingImageData = null
                             incognito = !incognito
                         }, enabled = !busy) { Text(if (incognito) "Инкогнито: вкл." else "Инкогнито") }
-                        TextButton(onClick = { menu = true }) { Text("Модель") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            models.forEach { id -> DropdownMenuItem(text = { Text(id) }, onClick = { model = id; menu = false }) }
-                        }
                         IconButton(onClick = { settings = true }) { Icon(Icons.Default.Settings, contentDescription = "Настройки") }
                     }
                 )
@@ -258,6 +446,7 @@ private fun CadeApp(initialPrompt: String = "") {
                                 if (memoryEnabled && !incognito) {
                                     CadeMemoryStore.saveConversation(context, conversationId,
                                         messages.map { it.role to it.text }.filter { it.second.isNotBlank() })
+                                    historyChats = CadeMemoryStore.listConversations(context)
                                 }
                                 busy = false
                             }
@@ -295,6 +484,7 @@ private fun CadeApp(initialPrompt: String = "") {
                 errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp)) }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
+        }
         }
         if (showMemoryConsent) AlertDialog(
             onDismissRequest = {
@@ -369,6 +559,7 @@ private fun CadeApp(initialPrompt: String = "") {
             confirmButton = {
                 Button(onClick = {
                     CadeMemoryStore.clear(context)
+                    historyChats = emptyList()
                     showClearMemoryConfirm = false
                     messages = emptyList()
                     conversationId = UUID.randomUUID().toString()
@@ -417,6 +608,7 @@ private fun CadeApp(initialPrompt: String = "") {
                             wakeWhenLocked = false
                             incognito = false
                             messages = emptyList()
+                            historyChats = emptyList()
                             input = ""
                             pendingImageData = null
                             conversationId = UUID.randomUUID().toString()
@@ -433,6 +625,54 @@ private fun CadeApp(initialPrompt: String = "") {
             },
             dismissButton = { TextButton(onClick = { showFullWipeConfirm = false }) { Text("Отмена") } }
         )
+        renameTarget?.let { chat ->
+            AlertDialog(
+                onDismissRequest = { renameTarget = null },
+                title = { Text("Переименовать чат") },
+                text = {
+                    OutlinedTextField(
+                        value = renameTitle,
+                        onValueChange = { renameTitle = it },
+                        singleLine = true,
+                        label = { Text("Название чата") }
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val newTitle = renameTitle.trim()
+                            if (newTitle.isNotBlank()) {
+                                CadeMemoryStore.renameConversation(context, chat.id, newTitle)
+                                historyChats = CadeMemoryStore.listConversations(context)
+                            }
+                            renameTarget = null
+                        },
+                        enabled = renameTitle.isNotBlank()
+                    ) { Text("Сохранить") }
+                },
+                dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Отмена") } }
+            )
+        }
+        deleteChatTarget?.let { chat ->
+            AlertDialog(
+                onDismissRequest = { deleteChatTarget = null },
+                title = { Text("Удалить чат?") },
+                text = { Text("Чат будет удалён с этого телефона. Синхронизированная копия на компьютере этим действием не удаляется.") },
+                confirmButton = {
+                    Button(onClick = {
+                        CadeMemoryStore.deleteConversation(context, chat.id)
+                        historyChats = CadeMemoryStore.listConversations(context)
+                        if (conversationId == chat.id) {
+                            conversationId = UUID.randomUUID().toString()
+                            messages = emptyList()
+                            incognito = false
+                        }
+                        deleteChatTarget = null
+                    }) { Text("Удалить") }
+                },
+                dismissButton = { TextButton(onClick = { deleteChatTarget = null }) { Text("Отмена") } }
+            )
+        }
         pendingConfirmation?.let { request ->
             AlertDialog(
                 onDismissRequest = { request.second.complete(false) },
@@ -604,6 +844,10 @@ private fun CadeApp(initialPrompt: String = "") {
         )
     }
 }
+
+private fun formatChatDate(timestamp: Long): String =
+    if (timestamp > 0L) java.text.SimpleDateFormat("d MMM yyyy, HH:mm", Locale("ru")).format(java.util.Date(timestamp))
+    else ""
 
 private fun encodeImage(context: Context, uri: Uri): String? {
     val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return null
