@@ -393,6 +393,9 @@ private fun CadeApp(initialPrompt: String = "") {
                             scope.launch {
                                 memorySyncStatus = "Синхронизация…"
                                 try {
+                                    if (!endpoint.trim().startsWith("https://", ignoreCase = true)) {
+                                        error("Синхронизация памяти разрешена только через HTTPS. Используй адрес Tailscale Serve.")
+                                    }
                                     withContext(Dispatchers.IO) {
                                         val base = endpoint.trim().trimEnd('/')
                                         val auth = "Bearer $apiKey"
