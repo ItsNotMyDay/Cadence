@@ -81,7 +81,7 @@ private fun CadeApp(initialPrompt: String = "") {
     var incognito by remember { mutableStateOf(false) }
     var conversationId by remember { mutableStateOf(prefs.getString("active_conversation_id", null) ?: UUID.randomUUID().toString()) }
     var messages by remember {
-        mutableStateOf(
+        mutableStateOf<List<ChatMessage>>(
             if (prefs.getBoolean("memory_enabled", false))
                 CadeMemoryStore.loadConversation(context, conversationId).map { ChatMessage(it.first, it.second) }
             else emptyList()
