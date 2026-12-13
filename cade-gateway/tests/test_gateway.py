@@ -18,7 +18,7 @@ def make_client():
         if payload.get("stream"):
             return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=b'data: {"choices":[{"delta":{"content":"hello"}}]}\n\ndata: [DONE]\n\n')
         return httpx.Response(200, json={"choices": [{"message": {"content": "hello"}}]})
-    settings = Settings(strata_base_url="http://127.0.0.1:8080/v1", api_token=TOKEN)
+    settings = Settings(strata_base_url="http://127.0.0.1:8080/v1", api_token=TOKEN, memory_db_path=":memory:")
     return TestClient(create_app(settings, transport=httpx.MockTransport(upstream)))
 
 def test_health_is_available():
