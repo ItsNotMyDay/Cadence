@@ -12,7 +12,11 @@ object CadeDataCleaner {
     fun clearLocal(context: Context) {
         context.stopService(Intent(context, WakeWordService::class.java))
         ReminderScheduler.cancelAll(context)
-        context.getSystemService(NotificationManager::class.java).cancelAll()
+        context.getSystemService(NotificationManager::class.java).apply {
+            cancelAll()
+            deleteNotificationChannel("cade_reminders")
+            deleteNotificationChannel("cade_voice")
+        }
 
         listOf("cade", "cade_local_tools", "cade_memory").forEach { name ->
             context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
