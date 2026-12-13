@@ -3,6 +3,7 @@ package com.itsnotmyday.cade
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -21,6 +22,7 @@ object ToolCallingClient {
         model: String,
         history: List<CadeChatTurn>,
         confirmAction: suspend (String) -> Boolean,
+        onCallCreated: (Call?) -> Unit = {},
         onDelta: suspend (String) -> Unit
     ) {
         val turns = JSONArray().apply {
@@ -45,35 +47,41 @@ object ToolCallingClient {
                     .header("Content-Type", "application/json")
                     .post(payload.toString().toRequestBody("application/json".toMediaType()))
                     .build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) error("HTTP ${response.code}: ${response.body?.string().orEmpty().take(400)}")
-                    val source = response.body?.source() ?: error("Пустой ответ от модели")
-                    while (!source.exhausted()) {
-                        val line = source.readUtf8Line() ?: break
-                        if (!line.startsWith("data:")) continue
-                        val data = line.removePrefix("data:").trim()
-                        if (data == "[DONE]") break
-                        val delta = runCatching {
-                            JSONObject(data).getJSONArray("choices").optJSONObject(0)?.optJSONObject("delta")
-                        }.getOrNull() ?: continue
+                val networkCall = client.newCall(request)
+                onCallCreated(networkCall)
+                try {
+                    networkCall.execute().use { response ->
+                        if (!response.isSuccessful) error("HTTP ${response.code}: ${response.body?.string().orEmpty().take(400)}")
+                        val source = response.body?.source() ?: error("Пустой ответ от модели")
+                        while (!source.exhausted()) {
+                            val line = source.readUtf8Line() ?: break
+                            if (!line.startsWith("data:")) continue
+                            val data = line.removePrefix("data:").trim()
+                            if (data == "[DONE]") break
+                            val delta = runCatching {
+                                JSONObject(data).getJSONArray("choices").optJSONObject(0)?.optJSONObject("delta")
+                            }.getOrNull() ?: continue
 
-                        val text = delta.optString("content").takeUnless { it == "null" }.orEmpty()
-                        if (text.isNotEmpty()) {
-                            assistantText += text
-                            onDelta(text)
-                        }
+                            val text = delta.optString("content").takeUnless { it == "null" }.orEmpty()
+                            if (text.isNotEmpty()) {
+                                assistantText += text
+                                onDelta(text)
+                            }
 
-                        val fragments = delta.optJSONArray("tool_calls") ?: continue
-                        for (i in 0 until fragments.length()) {
-                            val fragment = fragments.optJSONObject(i) ?: continue
-                            val index = fragment.optInt("index", i)
-                            val buffer = calls.getOrPut(index) { ToolCallBuffer() }
-                            fragment.optString("id").takeIf { it.isNotBlank() && it != "null" }?.let { buffer.id = it }
-                            val fn = fragment.optJSONObject("function") ?: continue
-                            fn.optString("name").takeIf { it.isNotBlank() && it != "null" }?.let { buffer.name = it }
-                            fn.optString("arguments").takeIf { it.isNotBlank() && it != "null" }?.let { buffer.arguments.append(it) }
+                            val fragments = delta.optJSONArray("tool_calls") ?: continue
+                            for (i in 0 until fragments.length()) {
+                                val fragment = fragments.optJSONObject(i) ?: continue
+                                val index = fragment.optInt("index", i)
+                                val buffer = calls.getOrPut(index) { ToolCallBuffer() }
+                                fragment.optString("id").takeIf { it.isNotBlank() && it != "null" }?.let { buffer.id = it }
+                                val fn = fragment.optJSONObject("function") ?: continue
+                                fn.optString("name").takeIf { it.isNotBlank() && it != "null" }?.let { buffer.name = it }
+                                fn.optString("arguments").takeIf { it.isNotBlank() && it != "null" }?.let { buffer.arguments.append(it) }
+                            }
                         }
                     }
+                } finally {
+                    onCallCreated(null)
                 }
             }
 
