@@ -15,7 +15,8 @@ Cade exposes native tools to models that support OpenAI-compatible function/tool
 
 - `save_note` / `list_notes` / `update_note` / `delete_note` / `search_notes`: full local note CRUD and search in Cade's private app storage.
 - `set_alarm` / `set_timer`: open Android system alarm or timer UI; the user confirms the action.
-- `create_task` / `list_tasks` / `complete_task` / `delete_task`: local task CRUD, with optional due date; tasks are stored in Cade private app storage and do not yet schedule notifications.
+- `create_task` / `list_tasks` / `complete_task` / `delete_task`: local task CRUD, with optional due date. Task due dates are informational and do not automatically notify yet.
+- `schedule_reminder` / `list_reminders` / `cancel_reminder`: schedule, inspect and cancel local Android notifications. The first schedule request asks for Android notification permission. Reminders use inexact `AlarmManager.setAndAllowWhileIdle` alarms to avoid requesting special exact-alarm access; delivery can be delayed by Doze or manufacturer battery restrictions. Pending reminders are restored after device reboot and app replacement.
 - `create_calendar_event`: opens the system calendar event form; the user confirms saving.
 - `open_calendar` / `list_calendar_events`: open the calendar or read events in a requested date range. Reading requires the Android runtime permission; the first call requests access and the model must retry after the user responds.
 - `search_contacts`: search contacts by name and return matching phone numbers. Requires the Android runtime contacts permission, requested by Android on first use.
