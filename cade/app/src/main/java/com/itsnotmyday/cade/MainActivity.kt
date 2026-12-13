@@ -311,8 +311,8 @@ private fun CadeApp(
         }
         val normalizedCallPrompt = prompt.lowercase(Locale("ru")).replace('ё', 'е')
         val explicitCall = listOf(
-            "позвони", "позвонить", "позвоните", "набери", "набрать", "наберите",
-            "соверши звонок", "сделай звонок", "сделай вызов", "вызови номер", "вызови абонента", "свяжись с"
+            "позвони", "позвонить", "позвоните", "набери", "набрать", "наберите", "набери номер",
+            "соверши звонок", "сделай звонок", "сделай вызов", "вызови", "вызвать", "вызовите", "свяжись с"
         ).any { it in normalizedCallPrompt }
         val hasDirectNumber = Regex("""(?:\+?\d[\d\s().-]{5,})""").containsMatchIn(prompt)
         val needPhonePermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED
