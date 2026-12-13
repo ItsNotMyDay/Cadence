@@ -17,7 +17,7 @@ Cade exposes native tools to models that support OpenAI-compatible function/tool
 - `set_alarm`: opens Android's system alarm UI; the user confirms the alarm.
 - `create_calendar_event`: opens the system calendar event form; the user confirms saving.
 - `search_web`: opens Android's web search provider/browser.
-- `open_app`: launches an installed app by package name, subject to Android package-visibility rules.
+- `list_apps` / `open_app`: discover and launch installed apps, subject to Android package-visibility rules.\n- `open_settings`: open supported Android settings sections (Wi-Fi, Bluetooth, location, display, sound, date/time, apps, general).
 - `open_camera`: opens the camera app; capture and saving remain user-controlled.
 - `share_text`: opens Android's share chooser.
 
