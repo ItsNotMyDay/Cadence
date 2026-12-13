@@ -32,7 +32,7 @@ object ToolCallingClient {
                 .put("model", model)
                 .put("messages", turns)
                 .put("tools", AndroidToolRegistry.definitions())
-                .put("tool_choice", "auto")
+                .put("tool_choice", forcedToolChoice(history))
                 .put("stream", true)
 
             val calls = sortedMapOf<Int, ToolCallBuffer>()
@@ -108,6 +108,36 @@ object ToolCallingClient {
             }
         }
         error("Модель превысила лимит последовательных вызовов инструментов.")
+    }
+
+    /**
+     * Small/local models sometimes ignore tool availability and answer that they
+     * cannot access device data. For clear device requests, force the matching
+     * Android function instead of relying on the model to choose it.
+     */
+    private fun forcedToolChoice(history: List<CadeChatTurn>): Any {
+        val query = history.lastOrNull { it.role == "user" }?.content
+            ?.let { content ->
+                if (content is String) content.lowercase()
+                else content.toString().lowercase()
+            }.orEmpty()
+
+        val function = when {
+            listOf("батар", "заряд", "аккумулятор", "процент заряда").any { it in query } ->
+                "get_device_status"
+            listOf("событи", "встреч", "календар", "что запланировано", "мои планы").any { it in query } &&
+                listOf("создай", "добавь", "запиши", "назначь").none { it in query } ->
+                "list_calendar_events"
+            listOf("поставь таймер", "запусти таймер", "таймер на", "обратный отсчёт").any { it in query } ->
+                "set_timer"
+            listOf("поставь будильник", "разбуди", "будильник на").any { it in query } ->
+                "set_alarm"
+            else -> null
+        } ?: return "auto"
+
+        return JSONObject()
+            .put("type", "function")
+            .put("function", JSONObject().put("name", function))
     }
 
     private class ToolCallBuffer {
