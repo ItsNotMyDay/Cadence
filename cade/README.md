@@ -20,7 +20,7 @@ Cade exposes native tools to models that support OpenAI-compatible function/tool
 - `create_calendar_event`: opens the system calendar event form; the user confirms saving.
 - `open_calendar` / `list_calendar_events`: open the calendar or read events in a requested date range. Reading requires the Android runtime permission; the first call requests access and the model must retry after the user responds.
 - `search_contacts`: search contacts by name and return matching phone numbers. Requires the Android runtime contacts permission, requested by Android on first use.
-- `call_contact`: place a phone call to a contact by name. Cade must resolve exactly one contact and one phone number, show a separate confirmation with the name and number, then request the Android `CALL_PHONE` runtime permission if needed. If the name or number is ambiguous, no call is made and Cade asks the user to clarify.
+- `call_contact`: place a phone call to a contact by name. Optional `phone_number` selects one of several numbers saved for that contact. Cade must resolve exactly one contact and one phone number, show a separate confirmation with the name and number, then request the Android `CALL_PHONE` runtime permission if needed. If the name or number is ambiguous, no call is made and Cade asks the user to clarify.
 - `get_device_status`: report battery level/charging and active network transport without accessing personal data.
 - `search_web`: opens Android's web search provider/browser.
 - `list_apps` / `open_app`: discover and launch installed apps, subject to Android package-visibility rules.
