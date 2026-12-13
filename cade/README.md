@@ -41,3 +41,8 @@ The wake listener uses the device's configured Android speech recognition provid
 Open this `cade/` directory in Android Studio (JDK 17, Android SDK 36). Configure the API base URL as `https://<pc>.<tailnet>.ts.net/v1` when using Tailscale Serve. The endpoint must expose `GET /models` and `POST /chat/completions`.
 
 Do not expose an unauthenticated Strata endpoint to the public internet. Use a private VPN and HTTPS.
+
+
+## Подтверждение действий
+
+Перед удалением заметки или задачи, изменением заметки, отменой напоминания и передачей текста в другое приложение Cade показывает отдельный диалог с описанием действия. Пока пользователь не нажмёт «Подтвердить», инструмент не выполняется; отказ или закрытие диалога отменяет операцию. Подтверждение нельзя передать через аргументы инструмента или подделать ответом модели. Создание будильников, таймеров и событий календаря по-прежнему открывает системный экран Android, где пользователь отдельно подтверждает сохранение.
