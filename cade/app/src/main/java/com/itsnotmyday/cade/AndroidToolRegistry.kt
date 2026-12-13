@@ -42,6 +42,12 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{"hour":{"type":"integer","minimum":0,"maximum":23},"minute":{"type":"integer","minimum":0,"maximum":59},"label":{"type":"string"}},"required":["hour","minute"]}"""))
         put(tool("set_timer", "Открыть системный экран таймера с указанной длительностью. Пользователь подтверждает запуск.",
             """{"type":"object","properties":{"seconds":{"type":"integer","minimum":1,"maximum":86400},"label":{"type":"string"}},"required":["seconds"]}"""))
+        put(tool("schedule_reminder", "Создать локальное уведомление Cade на указанное время Unix milliseconds. Требуется разрешение на уведомления.",
+            """{"type":"object","properties":{"title":{"type":"string"},"message":{"type":"string"},"at_epoch_ms":{"type":"integer"}},"required":["title","at_epoch_ms"]}"""))
+        put(tool("list_reminders", "Показать запланированные локальные напоминания Cade.",
+            """{"type":"object","properties":{} }"""))
+        put(tool("cancel_reminder", "Отменить локальное напоминание по ID.",
+            """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
         put(tool("create_task", "Сохранить задачу локально в Cade, при необходимости указать срок в Unix milliseconds.",
             """{"type":"object","properties":{"title":{"type":"string"},"details":{"type":"string"},"due_epoch_ms":{"type":"integer"}},"required":["title"]}"""))
         put(tool("list_tasks", "Показать незавершённые и выполненные локальные задачи Cade.",
@@ -89,6 +95,9 @@ object AndroidToolRegistry {
                 "search_notes" -> searchNotes(context, args)
                 "set_alarm" -> setAlarm(context, args)
                 "set_timer" -> setTimer(context, args)
+                "schedule_reminder" -> scheduleReminder(context, args)
+                "list_reminders" -> listReminders(context)
+                "cancel_reminder" -> cancelReminder(context, args)
                 "create_task" -> createTask(context, args)
                 "list_tasks" -> listTasks(context, args)
                 "complete_task" -> completeTask(context, args)
@@ -202,6 +211,46 @@ object AndroidToolRegistry {
         require(intent.resolveActivity(context.packageManager) != null) { "На устройстве нет приложения с поддержкой системного таймера." }
         context.startActivity(intent)
         return "Открыл системный экран таймера на $seconds секунд. Пользователь подтверждает запуск."
+    }
+
+
+    private fun scheduleReminder(context: Context, args: JSONObject): String {
+        ensurePermission(context, Manifest.permission.POST_NOTIFICATIONS, 7103, "показ уведомлений")?.let { return it }
+        val title = args.getString("title").trim()
+        val at = args.getLong("at_epoch_ms")
+        require(title.isNotBlank()) { "Название напоминания не должно быть пустым." }
+        require(at > System.currentTimeMillis() + 1000L) { "Время напоминания должно быть в будущем." }
+        val message = args.optString("message").trim()
+        val id = System.currentTimeMillis().toString()
+        val item = JSONObject().put("id", id).put("title", title).put("message", message)
+            .put("at_epoch_ms", at)
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val reminders = JSONArray(prefs.getString("reminders", "[]")).put(item)
+        prefs.edit().putString("reminders", reminders.toString()).apply()
+        ReminderScheduler.schedule(context, id, title, message, at)
+        return "Напоминание «$title» запланировано на ${DateFormat.format("dd.MM.yyyy HH:mm", Date(at))}. ID: $id. Android может доставить неточное напоминание с задержкой в режиме энергосбережения."
+    }
+
+    private fun listReminders(context: Context): String {
+        val reminders = JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("reminders", "[]"))
+        if (reminders.length() == 0) return "Запланированных напоминаний нет."
+        return (0 until reminders.length()).mapNotNull { reminders.optJSONObject(it) }
+            .sortedBy { it.optLong("at_epoch_ms") }
+            .joinToString("\\n\\n") { item ->
+                "ID: ${item.optString("id")}\n${DateFormat.format("dd.MM.yyyy HH:mm", Date(item.optLong("at_epoch_ms")))} — ${item.optString("title")}" +
+                    item.optString("message").takeIf { it.isNotBlank() }?.let { "\\n$it" }.orEmpty()
+            }
+    }
+
+    private fun cancelReminder(context: Context, args: JSONObject): String {
+        val id = args.getString("id")
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val reminders = JSONArray(prefs.getString("reminders", "[]"))
+        val exists = (0 until reminders.length()).any { reminders.optJSONObject(it)?.optString("id") == id }
+        if (!exists) return "Напоминание с ID $id не найдено."
+        ReminderScheduler.cancel(context, id)
+        ReminderScheduler.remove(context, id)
+        return "Напоминание отменено."
     }
 
     private fun createTask(context: Context, args: JSONObject): String {
