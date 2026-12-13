@@ -14,7 +14,7 @@ Standalone Android client for Cade Gateway, which securely proxies requests to S
 Cade exposes native tools to models that support OpenAI-compatible function/tool calling:
 
 - `save_note` / `list_notes` / `update_note` / `delete_note` / `search_notes`: full local note CRUD and search in Cade's private app storage.
-- `set_alarm` / `set_timer`: open Android system alarm or timer UI; the user confirms the action.
+- `set_alarm` / `set_timer`: schedule alarms and timers inside Cade in the background. The Clock app is not opened; at the scheduled time Cade displays a high-priority notification with the alarm sound and vibration. Android 12+ requires one-time special access «Будильники и напоминания» in Cade settings.
 - `create_task` / `list_tasks` / `complete_task` / `delete_task`: local task CRUD, with optional due date. Task due dates are informational and do not automatically notify yet.
 - `schedule_reminder` / `list_reminders` / `cancel_reminder`: schedule, inspect and cancel local Android notifications. The first schedule request asks for Android notification permission. Reminders use inexact `AlarmManager.setAndAllowWhileIdle` alarms to avoid requesting special exact-alarm access; delivery can be delayed by Doze or manufacturer battery restrictions. Pending reminders are restored after device reboot and app replacement.
 - `create_calendar_event`: opens the system calendar event form; the user confirms saving.
@@ -75,3 +75,12 @@ Do not expose an unauthenticated Strata endpoint to the public internet. Use a p
 ## История чатов
 
 Нажатие на название Cade в левом верхнем углу открывает боковую шторку истории. В ней можно искать сохранённые чаты, создавать новый чат, открывать прежние переписки, переименовывать и удалять их с телефона. Для сохранения и переключения истории требуется включённая локальная память; чаты инкогнито в список не попадают. Удаление чата из списка удаляет локальную копию на телефоне; синхронизированная копия на Gateway удаляется отдельно.
+
+
+## Фоновые будильники и таймеры
+
+Команды `set_alarm` и `set_timer` не запускают стороннее приложение Часы. Cade сохраняет их локально и планирует точные сигналы через `AlarmManager.setExactAndAllowWhileIdle`, затем показывает собственное уведомление с высоким приоритетом, звуком будильника и вибрацией. Открывать Cade или Часы в момент срабатывания не требуется. Нажатие на уведомление может открыть Cade.
+
+На Android 12 и новее нужно один раз разрешить Cade специальный доступ «Будильники и напоминания» в настройках Cade. Кнопка находится в разделе «Фоновые будильники и таймеры»; системный экран настроек открывается только по нажатию пользователя. Также требуется разрешение на уведомления. Если точный доступ не выдан, приложение сообщает, что таймер/будильник не создан.
+
+Запланированные будильники и таймеры хранятся вместе с локальными напоминаниями, восстанавливаются после перезагрузки и отменяются функцией полной очистки данных. Точность и поведение уведомлений могут зависеть от системных настроек звука и ограничений производителя устройства.
