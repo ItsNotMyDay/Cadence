@@ -119,6 +119,7 @@ class WakeWordService : Service() {
 
     private fun modeForWakeWord(raw: String): String? {
         val normalized = normalize(raw)
+        if (!isWakeListeningAllowedNow()) return null
         val newChat = Regex("\\bпривет\\s+(?:к[еэ]йд|кейт|кед)\\b").containsMatchIn(normalized)
         if (newChat) return MODE_NEW_CHAT_AND_DICTATE
 
@@ -128,6 +129,13 @@ class WakeWordService : Service() {
         return if (appVisible && shortWake) MODE_DICTATE_CURRENT_CHAT else null
     }
 
+    private fun isWakeListeningAllowedNow(): Boolean {
+        val prefs = getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+        val appVisible = prefs.getBoolean(PREF_ACTIVITY_VISIBLE, false)
+        if (appVisible) return prefs.getBoolean("wake_minimized", false) || prefs.getBoolean("wake_locked", false)
+        val locked = getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
+        return if (locked) prefs.getBoolean("wake_locked", false) else prefs.getBoolean("wake_minimized", false)
+    }
     private fun dispatchWake(mode: String) {
         if (handlingWake) return
         handlingWake = true
