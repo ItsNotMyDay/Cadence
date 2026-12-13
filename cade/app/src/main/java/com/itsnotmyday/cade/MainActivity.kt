@@ -1009,19 +1009,19 @@ private fun CadeApp(
                             android.net.Uri.parse("package:${context.packageName}")))
                     }) { Text("Настройки приложения Android") }
                     Divider()
-                    Text("Голосовой вызов «Привет, Кэйд»", style = MaterialTheme.typography.titleSmall)
+                    Text("Голосовая активация", style = MaterialTheme.typography.titleSmall)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = wakeWhenMinimized, onCheckedChange = { wakeWhenMinimized = it })
                         Column {
                             Text("Когда приложение свёрнуто")
-                            Text("Кэйд ждёт ключевую фразу в фоне.", style = MaterialTheme.typography.bodySmall)
+                            Text("Постоянно ждёт «Привет, Кэйд». В открытом чате короткое «Кэйд» включает диктовку.", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = wakeWhenLocked, onCheckedChange = { wakeWhenLocked = it })
                         Column {
                             Text("На заблокированном экране")
-                            Text("Требует постоянно работающего микрофона и уведомления.", style = MaterialTheme.typography.bodySmall)
+                            Text("Отдельное разрешение слушать микрофон при заблокированном телефоне.", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     Text("Статус: $voiceStatus", style = MaterialTheme.typography.bodySmall)
