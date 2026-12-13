@@ -92,7 +92,7 @@ object ToolCallingClient {
             }
             turns.put(JSONObject()
                 .put("role", "assistant")
-                .put("content", assistantText.ifBlank { JSONObject.NULL })
+                .put("content", if (assistantText.isBlank()) JSONObject.NULL else assistantText)
                 .put("tool_calls", toolCalls))
             results.forEach { (id, result) ->
                 turns.put(JSONObject().put("role", "tool").put("tool_call_id", id).put("content", result))
