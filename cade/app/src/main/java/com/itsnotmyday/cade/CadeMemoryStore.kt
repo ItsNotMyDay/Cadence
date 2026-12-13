@@ -4,6 +4,13 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class CadeConversationSummary(
+    val id: String,
+    val title: String,
+    val preview: String,
+    val updatedAt: Long
+)
+
 /**
  * Private, on-device conversation memory. Images are intentionally excluded.
  * Network transfer is performed by MainActivity only after separate sync consent.
@@ -27,13 +34,60 @@ object CadeMemoryStore {
         }
     }
 
-    fun saveConversation(context: Context, id: String, messages: List<Pair<String, String>>) {
-        if (messages.isEmpty()) return
+    fun listConversations(context: Context): List<CadeConversationSummary> {
+        val chats = readChats(context)
+        return (0 until chats.length()).mapNotNull { index ->
+            val chat = chats.optJSONObject(index) ?: return@mapNotNull null
+            val id = chat.optString("id")
+            if (id.isBlank()) return@mapNotNull null
+            val messages = chat.optJSONArray("messages") ?: JSONArray()
+            val validMessages = (0 until messages.length()).mapNotNull { messageIndex ->
+                val message = messages.optJSONObject(messageIndex) ?: return@mapNotNull null
+                val role = message.optString("role")
+                val text = message.optString("text").trim()
+                if ((role == "user" || role == "assistant") && text.isNotBlank()) role to text else null
+            }
+            val firstUserMessage = validMessages.firstOrNull { it.first == "user" }?.second
+            val explicitTitle = chat.optString("title").trim()
+            val title = explicitTitle.takeIf { it.isNotBlank() }
+                ?: firstUserMessage?.lineSequence()?.firstOrNull()?.take(64)
+                ?: "Новый чат"
+            val preview = validMessages.lastOrNull()?.second?.take(110).orEmpty()
+            CadeConversationSummary(
+                id = id,
+                title = title,
+                preview = preview,
+                updatedAt = chat.optLong("updated_at")
+            )
+        }.sortedByDescending { it.updatedAt }
+    }
+
+    fun renameConversation(context: Context, id: String, title: String) {
         val chats = readChats(context)
         val output = JSONArray()
         for (i in 0 until chats.length()) {
             val item = chats.optJSONObject(i) ?: continue
-            if (item.optString("id") != id) output.put(item)
+            if (item.optString("id") == id) {
+                item.put("title", title.trim().take(80))
+                item.put("updated_at", System.currentTimeMillis())
+            }
+            output.put(item)
+        }
+        writeChats(context, output)
+    }
+
+    fun saveConversation(context: Context, id: String, messages: List<Pair<String, String>>) {
+        if (messages.isEmpty()) return
+        val chats = readChats(context)
+        val output = JSONArray()
+        var existingTitle = ""
+        for (i in 0 until chats.length()) {
+            val item = chats.optJSONObject(i) ?: continue
+            if (item.optString("id") == id) {
+                existingTitle = item.optString("title")
+            } else {
+                output.put(item)
+            }
         }
         val stored = JSONArray()
         messages.takeLast(MAX_MESSAGES).forEach { (role, text) ->
@@ -41,7 +95,12 @@ object CadeMemoryStore {
                 stored.put(JSONObject().put("role", role).put("text", text.take(12000)))
             }
         }
-        output.put(JSONObject().put("id", id).put("updated_at", System.currentTimeMillis()).put("messages", stored))
+        val saved = JSONObject()
+            .put("id", id)
+            .put("updated_at", System.currentTimeMillis())
+            .put("messages", stored)
+        if (existingTitle.isNotBlank()) saved.put("title", existingTitle)
+        output.put(saved)
         writeChats(context, trim(output))
     }
 
