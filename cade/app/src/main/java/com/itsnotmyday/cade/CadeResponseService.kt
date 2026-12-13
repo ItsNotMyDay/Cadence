@@ -304,7 +304,12 @@ class CadeResponseService : Service() {
             request.writeText(payload.toString(), Charsets.UTF_8)
             val intent = Intent(context, CadeResponseService::class.java)
                 .putExtra(EXTRA_JOB_ID, jobId)
-            ContextCompat.startForegroundService(context, intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (error: Throwable) {
+                request.delete()
+                throw error
+            }
         }
 
         fun isRunning(context: Context, conversationId: String): Boolean {
@@ -315,6 +320,10 @@ class CadeResponseService : Service() {
 
         fun clear(context: Context) {
             context.stopService(Intent(context, CadeResponseService::class.java))
+            context.getSystemService(NotificationManager::class.java).apply {
+                cancel(NOTIFICATION_ID)
+                cancel(COMPLETION_NOTIFICATION_ID)
+            }
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
             context.filesDir.listFiles()
                 ?.filter { it.name.startsWith("cade-response-") && it.name.endsWith(".json") }
