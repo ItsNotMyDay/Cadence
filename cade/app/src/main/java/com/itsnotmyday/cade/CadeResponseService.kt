@@ -22,6 +22,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
@@ -37,6 +39,9 @@ class CadeResponseService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var responseJob: Job? = null
     private var pendingConfirmation: CompletableDeferred<Boolean>? = null
+    @Volatile private var activeCall: okhttp3.Call? = null
+    @Volatile private var activeConversationId: String? = null
+    @Volatile private var cancelRequested = false
     private lateinit var manager: NotificationManager
 
     override fun onCreate() {
@@ -51,6 +56,26 @@ class CadeResponseService : Service() {
         when (intent?.action) {
             ACTION_CONFIRM -> {
                 pendingConfirmation?.complete(intent.getBooleanExtra(EXTRA_APPROVED, false))
+                return START_NOT_STICKY
+            }
+            ACTION_CANCEL -> {
+                val requestedConversation = intent.getStringExtra(EXTRA_CONVERSATION_ID)
+                if (requestedConversation.isNullOrBlank() || requestedConversation == activeConversationId) {
+                    cancelRequested = true
+                    pendingConfirmation?.complete(false)
+                    activeCall?.cancel()
+                    responseJob?.cancel(CancellationException("Генерация остановлена пользователем."))
+                    if (responseJob?.isActive != true) {
+                        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                            .putString(KEY_STATUS, "cancelled")
+                            .putString(KEY_ERROR, "")
+                            .putBoolean(KEY_RUNNING, false)
+                            .putString(KEY_PENDING_CONFIRMATION, "")
+                            .apply()
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf(startId)
+                    }
+                }
                 return START_NOT_STICKY
             }
         }
@@ -69,18 +94,40 @@ class CadeResponseService : Service() {
                 if (!requestFile.exists()) error("Не найден сохранённый запрос Cade.")
                 executeRequest(JSONObject(requestFile.readText()))
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                if (cancelRequested) {
+                    getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                        .putString(KEY_STATUS, "cancelled")
+                        .putString(KEY_ERROR, "")
+                        .putBoolean(KEY_RUNNING, false)
+                        .putString(KEY_PENDING_CONFIRMATION, "")
+                        .apply()
+                } else {
+                    throw cancelled
+                }
             } catch (error: Throwable) {
-                val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                prefs.edit()
-                    .putString(KEY_ERROR, error.message ?: "Не удалось получить ответ от модели.")
-                    .putString(KEY_STATUS, "error")
-                    .putBoolean(KEY_RUNNING, false)
-                    .apply()
-                showCompletionNotification("Не удалось получить ответ", error.message ?: "Проверь подключение к модели.")
+                if (cancelRequested) {
+                    getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                        .putString(KEY_STATUS, "cancelled")
+                        .putString(KEY_ERROR, "")
+                        .putBoolean(KEY_RUNNING, false)
+                        .putString(KEY_PENDING_CONFIRMATION, "")
+                        .apply()
+                } else {
+                    val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    prefs.edit()
+                        .putString(KEY_ERROR, error.message ?: "Не удалось получить ответ от модели.")
+                        .putString(KEY_STATUS, "error")
+                        .putBoolean(KEY_RUNNING, false)
+                        .apply()
+                    showCompletionNotification("Не удалось получить ответ", error.message ?: "Проверь подключение к модели.")
+                }
             } finally {
                 requestFile.delete()
                 pendingConfirmation = null
+                activeCall = null
+                activeConversationId = null
+                cancelRequested = false
+                responseJob = null
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
             }
@@ -91,6 +138,7 @@ class CadeResponseService : Service() {
     private suspend fun executeRequest(request: JSONObject) {
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val conversationId = request.getString("conversation_id")
+        activeConversationId = conversationId
         val response = StringBuilder()
         val historyJson = request.getJSONArray("history")
         val history = (0 until historyJson.length()).mapNotNull { index ->
@@ -120,7 +168,8 @@ class CadeResponseService : Service() {
             apiKey = request.optString("api_key"),
             model = request.getString("model"),
             history = history,
-            confirmAction = { prompt -> confirmInNotification(prompt) }
+            confirmAction = { prompt -> confirmInNotification(prompt) },
+            onCallCreated = { call -> activeCall = call }
         ) { delta ->
             response.append(delta)
             prefs.edit()
@@ -129,6 +178,7 @@ class CadeResponseService : Service() {
                 .apply()
         }
 
+        currentCoroutineContext().ensureActive()
         if (request.optBoolean("memory_enabled") && !request.optBoolean("incognito")) {
             val display = request.optJSONArray("display_messages") ?: JSONArray()
             val saved = mutableListOf<Pair<String, String>>()
@@ -142,6 +192,7 @@ class CadeResponseService : Service() {
             CadeMemoryStore.saveConversation(applicationContext, conversationId, saved)
         }
 
+        currentCoroutineContext().ensureActive()
         prefs.edit()
             .putString(KEY_RESPONSE, response.toString())
             .putString(KEY_STATUS, "complete")
@@ -274,6 +325,7 @@ class CadeResponseService : Service() {
     }
 
     override fun onDestroy() {
+        activeCall?.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -297,6 +349,15 @@ class CadeResponseService : Service() {
         private const val EXTRA_JOB_ID = "job_id"
         private const val EXTRA_APPROVED = "approved"
         private const val ACTION_CONFIRM = "com.itsnotmyday.cade.CONFIRM_BACKGROUND_TOOL"
+        private const val ACTION_CANCEL = "com.itsnotmyday.cade.CANCEL_BACKGROUND_RESPONSE"
+        private const val EXTRA_CONVERSATION_ID = "conversation_id"
+
+        fun cancel(context: Context, conversationId: String) {
+            val intent = Intent(context, CadeResponseService::class.java)
+                .setAction(ACTION_CANCEL)
+                .putExtra(EXTRA_CONVERSATION_ID, conversationId)
+            context.startService(intent)
+        }
 
         fun enqueue(context: Context, payload: JSONObject) {
             val jobId = java.util.UUID.randomUUID().toString()
