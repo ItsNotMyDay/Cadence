@@ -375,7 +375,7 @@ object AndroidToolRegistry {
                 rows += if (phones.isEmpty()) "$name (ID: $id)" else "$name: ${phones.joinToString(", ")} (ID: $id)"
             }
         }
-        return if (rows.isEmpty()) "Контакты по запросу «$query» не найдены." else rows.joinToString("\\n")
+        return if (rows.isEmpty()) "Контакты по запросу «$query» не найдены." else rows.joinToString("\n")
     }
 
     private fun getDeviceStatus(context: Context): String {
