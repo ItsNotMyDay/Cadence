@@ -265,7 +265,19 @@ class CadeResponseService : Service() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openPending)
-        if (showConfirmationActions) {
+        if (showConfirmationActions && message.trimStart().startsWith("Позвонить")) {
+            builder.setOngoing(true)
+                .addAction(
+                    android.R.drawable.ic_menu_call,
+                    "Открыть Cade и позвонить",
+                    phoneCallApprovalPendingIntent()
+                )
+                .addAction(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    "Отклонить",
+                    confirmationPendingIntent(false)
+                )
+        } else if (showConfirmationActions) {
             builder.setOngoing(true)
                 .addAction(
                     android.R.drawable.ic_menu_send,
@@ -289,6 +301,16 @@ class CadeResponseService : Service() {
             this,
             if (approved) 701 else 702,
             intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+    private fun phoneCallApprovalPendingIntent(): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_CONFIRM_BACKGROUND_CALL, true)
+        }
+        return PendingIntent.getActivity(
+            this, 703, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
@@ -348,9 +370,17 @@ class CadeResponseService : Service() {
         private const val COMPLETION_NOTIFICATION_ID = 7302
         private const val EXTRA_JOB_ID = "job_id"
         private const val EXTRA_APPROVED = "approved"
+        const val EXTRA_CONFIRM_BACKGROUND_CALL = "confirm_background_call"
         private const val ACTION_CONFIRM = "com.itsnotmyday.cade.CONFIRM_BACKGROUND_TOOL"
         private const val ACTION_CANCEL = "com.itsnotmyday.cade.CANCEL_BACKGROUND_RESPONSE"
         private const val EXTRA_CONVERSATION_ID = "conversation_id"
+
+        fun confirmPending(context: Context, approved: Boolean) {
+            val intent = Intent(context, CadeResponseService::class.java)
+                .setAction(ACTION_CONFIRM)
+                .putExtra(EXTRA_APPROVED, approved)
+            context.startService(intent)
+        }
 
         fun cancel(context: Context, conversationId: String) {
             val intent = Intent(context, CadeResponseService::class.java)
