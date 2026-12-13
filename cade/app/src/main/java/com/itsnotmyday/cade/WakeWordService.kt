@@ -122,7 +122,7 @@ class WakeWordService : Service() {
         val newChat = Regex("\\bпривет\\s+(?:к[еэ]йд|кейт|кед)\\b").containsMatchIn(normalized)
         if (newChat) return MODE_NEW_CHAT_AND_DICTATE
 
-        val appVisible = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val appVisible = getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
             .getBoolean(PREF_ACTIVITY_VISIBLE, false)
         val shortWake = Regex("^(?:к[еэ]йд|кейт|кед)$").matches(normalized)
         return if (appVisible && shortWake) MODE_DICTATE_CURRENT_CHAT else null
@@ -134,7 +134,7 @@ class WakeWordService : Service() {
         handler.removeCallbacksAndMessages(null)
         recognizer?.cancel()
 
-        val appVisible = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val appVisible = getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
             .getBoolean(PREF_ACTIVITY_VISIBLE, false)
         if (appVisible) {
             sendBroadcast(
