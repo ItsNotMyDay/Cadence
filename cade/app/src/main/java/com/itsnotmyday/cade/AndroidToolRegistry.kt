@@ -144,7 +144,7 @@ object AndroidToolRegistry {
                 "Изменить напоминание «${reminder.optString("title")}»?"
             }
             "delete_alarm", "update_alarm" -> {
-                val label = args.optString("label").ifBlank { args.optString("old_label") }
+                val label = args.optString("old_label").ifBlank { args.optString("label") }
                 val time = if (args.has("old_hour") && args.has("old_minute")) "%02d:%02d".format(args.optInt("old_hour"), args.optInt("old_minute"))
                     else if (args.has("hour") && args.has("minute")) "%02d:%02d".format(args.optInt("hour"), args.optInt("minute")) else ""
                 val identity = label.ifBlank { time }.ifBlank { "выбранный системными Часами будильник" }
@@ -281,21 +281,21 @@ object AndroidToolRegistry {
 
     private fun dismissAlarmIntent(args: JSONObject): Intent {
         val intent = Intent(AlarmClock.ACTION_DISMISS_ALARM)
-        val label = args.optString("label").ifBlank { args.optString("old_label") }.trim()
+        val label = args.optString("old_label").ifBlank { args.optString("label") }.trim()
         when {
             label.isNotBlank() -> {
                 intent.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_LABEL)
                 intent.putExtra(AlarmClock.EXTRA_MESSAGE, label)
             }
-            args.has("hour") && args.has("minute") -> {
-                intent.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_TIME)
-                intent.putExtra(AlarmClock.EXTRA_HOUR, args.getInt("hour"))
-                intent.putExtra(AlarmClock.EXTRA_MINUTES, args.getInt("minute"))
-            }
             args.has("old_hour") && args.has("old_minute") -> {
                 intent.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_TIME)
                 intent.putExtra(AlarmClock.EXTRA_HOUR, args.getInt("old_hour"))
                 intent.putExtra(AlarmClock.EXTRA_MINUTES, args.getInt("old_minute"))
+            }
+            args.has("hour") && args.has("minute") -> {
+                intent.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_TIME)
+                intent.putExtra(AlarmClock.EXTRA_HOUR, args.getInt("hour"))
+                intent.putExtra(AlarmClock.EXTRA_MINUTES, args.getInt("minute"))
             }
         }
         return intent
