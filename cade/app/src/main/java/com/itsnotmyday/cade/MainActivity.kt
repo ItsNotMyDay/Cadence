@@ -346,7 +346,7 @@ private fun CadeApp(
             "позвони", "позвонить", "позвоните", "набери", "набрать", "наберите", "набери номер",
             "соверши звонок", "сделай звонок", "сделай вызов", "вызови", "вызвать", "вызовите", "свяжись с"
         ).any { it in normalizedCallPrompt }
-        val hasDirectNumber = AndroidToolRegistry.isPhoneNumberInput(prompt)
+        val hasDirectNumber = AndroidToolRegistry.isPhoneNumberInput(prompt) || Regex("""(?:\+?\d[\d\s().-]{5,})""").containsMatchIn(prompt)
         val calendarRequest = listOf(
             "запланируй", "запланировать", "добавь в календарь", "добавь событие",
             "создай событие", "запиши в календарь", "занеси в календарь", "назначь встречу", "поставь встречу"
