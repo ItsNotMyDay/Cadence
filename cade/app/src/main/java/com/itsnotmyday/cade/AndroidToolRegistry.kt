@@ -592,7 +592,7 @@ object AndroidToolRegistry {
         }
     }
 
-    private fun isPhoneNumberInput(value: String): Boolean =
+    fun isPhoneNumberInput(value: String): Boolean =
         value.none { it.isLetter() } && normalizePhoneNumber(value).length in 5..20
 
     fun hasPendingCallSelection(context: Context): Boolean {
