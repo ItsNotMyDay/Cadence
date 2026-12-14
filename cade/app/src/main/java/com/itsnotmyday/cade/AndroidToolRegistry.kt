@@ -626,7 +626,7 @@ object AndroidToolRegistry {
         val directMatch = if (inputDigits.length >= 5) candidates.indexOfFirst {
             normalizePhoneNumber(it.number) == inputDigits
         } else -1
-        val ordinal = Regex("^(?:(?:номер|вариант)\\s*)?(\\d{1,2})(?:-?(?:й|ый|ой))?$").find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val ordinal = Regex("(?:номер|вариант)?\\s*(\\d{1,2})(?:-?(?:й|ый|ой))?").find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val words = mapOf(
             "первый" to 1, "первую" to 1, "первое" to 1, "первый номер" to 1, "первый вариант" to 1,
             "второй" to 2, "вторую" to 2, "второе" to 2, "второй номер" to 2, "второй вариант" to 2,
@@ -641,8 +641,10 @@ object AndroidToolRegistry {
             ordinal != null -> ordinal - 1
             words[raw] != null -> words[raw]!! - 1
             spokenOrdinal != null -> spokenOrdinal - 1
-            raw.startsWith("номер ") && raw.removePrefix("номер ").toIntOrNull() != null -> raw.removePrefix("номер ").toInt() - 1
-            else -> return null
+            else -> {
+                prefs.edit().remove(PENDING_CALL_CANDIDATES).remove(PENDING_CALL_CREATED_AT).apply()
+                return null
+            }
         }
         if (selectedIndex !in candidates.indices) {
             return "Такого варианта нет. Выбери номер от 1 до " + candidates.size + " или скажи «отмена»."
@@ -666,6 +668,8 @@ object AndroidToolRegistry {
     }
 
     private fun callContact(context: Context, args: JSONObject): String {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(PENDING_CALL_CANDIDATES).remove(PENDING_CALL_CREATED_AT).apply()
         val query = args.optString("query").trim()
         val requestedNumber = args.optString("phone_number").trim()
         val directNumber = requestedNumber.ifBlank { query.takeIf { isPhoneNumberInput(it) }.orEmpty() }
