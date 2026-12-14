@@ -83,10 +83,10 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{"from_epoch_ms":{"type":"integer"},"to_epoch_ms":{"type":"integer"},"limit":{"type":"integer","minimum":1,"maximum":50}}}"""))
         put(tool("search_calendar_events", "Найти события системного календаря по словам в названии, описании или месте. Возвращает ID; используй перед изменением или удалением.",
             """{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":50}},"required":["query"]}"""))
-        put(tool("update_calendar_event", "Изменить событие системного календаря по ID из списка или поиска. Передавай только те поля, которые нужно изменить; остальные сохраняются.",
-            """{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string"},"date":{"type":"string","description":"Local YYYY-MM-DD date."},"all_day":{"type":"boolean"},"start_epoch_ms":{"type":"integer"},"end_epoch_ms":{"type":"integer"},"description":{"type":"string"},"location":{"type":"string"}},"required":["id"]}"""))
-        put(tool("delete_calendar_event", "Удалить событие из системного календаря по ID из списка или поиска.",
-            """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
+        put(tool("update_calendar_event", "Изменить событие по ID. Для повторяющегося события передай instance_begin_epoch_ms и instance_end_epoch_ms из list_calendar_events, чтобы открыть нужное вхождение и выбрать изменение одного события или всей серии.",
+            """{"type":"object","properties":{"id":{"type":"string"},"instance_begin_epoch_ms":{"type":"integer"},"instance_end_epoch_ms":{"type":"integer"},"title":{"type":"string"},"date":{"type":"string","description":"Local YYYY-MM-DD date."},"all_day":{"type":"boolean"},"start_epoch_ms":{"type":"integer"},"end_epoch_ms":{"type":"integer"},"description":{"type":"string"},"location":{"type":"string"}},"required":["id"]}"""))
+        put(tool("delete_calendar_event", "Удалить событие по ID. Для повторяющегося события передай instance_begin_epoch_ms и instance_end_epoch_ms из list_calendar_events; Cade откроет календарь для выбора удаления одного вхождения или всей серии.",
+            """{"type":"object","properties":{"id":{"type":"string"},"instance_begin_epoch_ms":{"type":"integer"},"instance_end_epoch_ms":{"type":"integer"}},"required":["id"]}"""))
         put(tool("search_contacts", "Найти контакты по имени и показать доступные номера. Требуется отдельное разрешение Android на чтение контактов.",
             """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
         put(tool("call_contact", "ОБЯЗАТЕЛЬНО используй, когда пользователь просит позвонить или набрать человека либо номер. При одном уникальном номере сразу начинай звонок без дополнительного подтверждения. Если найдено несколько уникальных номеров, покажи список, дождись выбора пользователя и после выбора сразу звони. Форматирование номеров не считай различием: сравнивай нормализованные цифры.",
@@ -154,7 +154,9 @@ object AndroidToolRegistry {
             "update_calendar_event", "delete_calendar_event" -> {
                 val event = loadCalendarEvent(context, id) ?: return null
                 val title = event.optString("title").ifBlank { "Без названия" }
-                val date = formatCalendarEvent(event)
+                val date = if (args.has("instance_begin_epoch_ms")) {
+                    DateFormat.format("dd.MM.yyyy HH:mm", Date(args.getLong("instance_begin_epoch_ms"))).toString()
+                } else formatCalendarEvent(event)
                 if (name == "delete_calendar_event") "Удалить событие «$title» ($date)? Это действие нельзя отменить."
                 else "Изменить событие «$title» ($date)?"
             }
@@ -618,7 +620,9 @@ object AndroidToolRegistry {
             CalendarContract.Events._ID, CalendarContract.Events.TITLE,
             CalendarContract.Events.DTSTART, CalendarContract.Events.DTEND,
             CalendarContract.Events.ALL_DAY, CalendarContract.Events.DESCRIPTION,
-            CalendarContract.Events.EVENT_LOCATION, CalendarContract.Events.EVENT_TIMEZONE
+            CalendarContract.Events.EVENT_LOCATION, CalendarContract.Events.EVENT_TIMEZONE,
+            CalendarContract.Events.RRULE, CalendarContract.Events.RDATE,
+            CalendarContract.Events.EXRULE, CalendarContract.Events.EXDATE
         )
         return context.contentResolver.query(
             CalendarContract.Events.CONTENT_URI, projection,
@@ -635,6 +639,10 @@ object AndroidToolRegistry {
                 .put("description", cursor.getString(5).orEmpty())
                 .put("location", cursor.getString(6).orEmpty())
                 .put("timezone", cursor.getString(7).orEmpty())
+                .put("rrule", cursor.getString(8).orEmpty())
+                .put("rdate", cursor.getString(9).orEmpty())
+                .put("exrule", cursor.getString(10).orEmpty())
+                .put("exdate", cursor.getString(11).orEmpty())
         }
     }
 
@@ -653,7 +661,8 @@ object AndroidToolRegistry {
         val projection = arrayOf(
             CalendarContract.Events._ID, CalendarContract.Events.TITLE,
             CalendarContract.Events.DTSTART, CalendarContract.Events.DTEND,
-            CalendarContract.Events.ALL_DAY, CalendarContract.Events.EVENT_LOCATION
+            CalendarContract.Events.ALL_DAY, CalendarContract.Events.EVENT_LOCATION,
+            CalendarContract.Events.RRULE, CalendarContract.Events.RDATE
         )
         val rows = mutableListOf<String>()
         context.contentResolver.query(
@@ -667,17 +676,45 @@ object AndroidToolRegistry {
                     .put("id", cursor.getLong(0)).put("title", cursor.getString(1).orEmpty())
                     .put("start", cursor.getLong(2)).put("end", cursor.getLong(3))
                     .put("all_day", cursor.getInt(4) != 0).put("location", cursor.getString(5).orEmpty())
+                val recurring = cursor.getString(6).orEmpty().isNotBlank() || cursor.getString(7).orEmpty().isNotBlank()
                 rows += "ID: ${event.optString("id")}\n${event.optString("title")} — ${formatCalendarEvent(event)}" +
-                    event.optString("location").takeIf { it.isNotBlank() }?.let { "\nМесто: $it" }.orEmpty()
+                    event.optString("location").takeIf { it.isNotBlank() }?.let { "\nМесто: $it" }.orEmpty() +
+                    if (recurring) "\nПовторяется: выбери конкретную дату через список событий календаря." else ""
             }
         }
         return if (rows.isEmpty()) "События по запросу «$query» не найдены." else rows.joinToString("\n\n")
+    }
+
+    private fun isRecurringCalendarEvent(event: JSONObject): Boolean {
+        return listOf("rrule", "rdate", "exrule", "exdate")
+            .any { event.optString(it).isNotBlank() }
+    }
+
+    private fun openRecurringCalendarEvent(context: Context, id: String, event: JSONObject, args: JSONObject): String {
+        val eventId = id.toLongOrNull() ?: return "Некорректный ID повторяющегося события."
+        val begin = args.optLong("instance_begin_epoch_ms", event.optLong("start"))
+        val end = args.optLong("instance_end_epoch_ms", event.optLong("end"))
+        val uri = android.content.ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            putExtra(CalendarContract.EXTRA_EVENT_ID, eventId)
+            putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin)
+            putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end)
+            putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, event.optBoolean("all_day"))
+        }
+        return try {
+            launchExternalActivity(context, intent)
+            "Это повторяющееся событие. Открыл выбранное вхождение в системном календаре: там можно выбрать, изменить или удалить только это вхождение либо всю серию."
+        } catch (_: android.content.ActivityNotFoundException) {
+            openCalendar(context)
+            "Это повторяющееся событие. Открыл календарь; найди запись и выбери, изменить или удалить одно вхождение либо всю серию."
+        }
     }
 
     private fun updateCalendarEvent(context: Context, args: JSONObject): String {
         ensureCalendarPermissions(context)?.let { return it }
         val id = args.getString("id")
         val current = loadCalendarEvent(context, id) ?: return "Событие с ID $id не найдено."
+        if (isRecurringCalendarEvent(current)) return openRecurringCalendarEvent(context, id, current, args)
         val values = ContentValues()
         if (args.has("title")) {
             val title = args.getString("title").trim()
@@ -739,6 +776,7 @@ object AndroidToolRegistry {
         ensureCalendarPermissions(context)?.let { return it }
         val id = args.getString("id")
         val event = loadCalendarEvent(context, id) ?: return "Событие с ID $id не найдено."
+        if (isRecurringCalendarEvent(event)) return openRecurringCalendarEvent(context, id, event, args)
         val uri = android.content.ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id.toLong())
         val deleted = context.contentResolver.delete(uri, null, null)
         return if (deleted > 0) "Событие «${event.optString("title")}» удалено из календаря."
@@ -772,36 +810,45 @@ object AndroidToolRegistry {
         require(to > from) { "Конец периода должен быть позже начала." }
         val limit = args.optInt("limit", 30).coerceIn(1, 50)
         val projection = arrayOf(
-            CalendarContract.Events._ID,
-            CalendarContract.Events.TITLE,
-            CalendarContract.Events.DTSTART,
-            CalendarContract.Events.DTEND,
-            CalendarContract.Events.EVENT_LOCATION
+            CalendarContract.Instances.EVENT_ID,
+            CalendarContract.Instances.BEGIN,
+            CalendarContract.Instances.END,
+            CalendarContract.Instances.TITLE,
+            CalendarContract.Instances.ALL_DAY,
+            CalendarContract.Instances.EVENT_LOCATION
         )
+        val instancesUri = CalendarContract.Instances.CONTENT_URI.buildUpon()
+            .appendPath(from.toString())
+            .appendPath(to.toString())
+            .build()
         val rows = mutableListOf<String>()
-        val cursor: Cursor? = context.contentResolver.query(
-            CalendarContract.Events.CONTENT_URI,
+        context.contentResolver.query(
+            instancesUri,
             projection,
-            "${CalendarContract.Events.DTSTART} >= ? AND ${CalendarContract.Events.DTSTART} <= ? AND ${CalendarContract.Events.DELETED} = 0",
-            arrayOf(from.toString(), to.toString()),
-            "${CalendarContract.Events.DTSTART} ASC"
-        )
-        cursor?.use {
-            val idIndex = it.getColumnIndexOrThrow(CalendarContract.Events._ID)
-            val titleIndex = it.getColumnIndexOrThrow(CalendarContract.Events.TITLE)
-            val startIndex = it.getColumnIndexOrThrow(CalendarContract.Events.DTSTART)
-            val endIndex = it.getColumnIndexOrThrow(CalendarContract.Events.DTEND)
-            val locationIndex = it.getColumnIndexOrThrow(CalendarContract.Events.EVENT_LOCATION)
-            while (it.moveToNext() && rows.size < limit) {
-                val title = it.getString(titleIndex).orEmpty().ifBlank { "Без названия" }
-                val start = it.getLong(startIndex)
-                val end = it.getLong(endIndex)
-                val location = it.getString(locationIndex).orEmpty()
-                rows += "ID: ${it.getLong(idIndex)}\n" + "${DateFormat.format("dd.MM.yyyy HH:mm", Date(start))}–${DateFormat.format("HH:mm", Date(end))}: $title" +
-                    if (location.isNotBlank()) " — $location" else ""
+            null,
+            null,
+            "${CalendarContract.Instances.BEGIN} ASC"
+        )?.use { cursor ->
+            val idIndex = cursor.getColumnIndexOrThrow(CalendarContract.Instances.EVENT_ID)
+            val beginIndex = cursor.getColumnIndexOrThrow(CalendarContract.Instances.BEGIN)
+            val endIndex = cursor.getColumnIndexOrThrow(CalendarContract.Instances.END)
+            val titleIndex = cursor.getColumnIndexOrThrow(CalendarContract.Instances.TITLE)
+            val allDayIndex = cursor.getColumnIndexOrThrow(CalendarContract.Instances.ALL_DAY)
+            val locationIndex = cursor.getColumnIndexOrThrow(CalendarContract.Instances.EVENT_LOCATION)
+            while (cursor.moveToNext() && rows.size < limit) {
+                val id = cursor.getLong(idIndex)
+                val begin = cursor.getLong(beginIndex)
+                val end = cursor.getLong(endIndex)
+                val title = cursor.getString(titleIndex).orEmpty().ifBlank { "Без названия" }
+                val allDay = cursor.getInt(allDayIndex) != 0
+                val event = JSONObject().put("start", begin).put("all_day", allDay)
+                val whenText = formatCalendarEvent(event)
+                val location = cursor.getString(locationIndex).orEmpty()
+                rows += "ID: $id\ninstance_begin_epoch_ms: $begin\ninstance_end_epoch_ms: $end\n$whenText: $title" +
+                    location.takeIf { it.isNotBlank() }?.let { "\nМесто: $it" }.orEmpty()
             }
         }
-        return if (rows.isEmpty()) "За выбранный период событий не найдено." else rows.joinToString("\n")
+        return if (rows.isEmpty()) "За выбранный период событий не найдено." else rows.joinToString("\n\n")
     }
 
     private fun searchContacts(context: Context, args: JSONObject): String {
