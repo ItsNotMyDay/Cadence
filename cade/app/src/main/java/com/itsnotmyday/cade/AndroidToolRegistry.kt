@@ -372,8 +372,9 @@ object AndroidToolRegistry {
     }
 
     private fun createCalendarEvent(context: Context, args: JSONObject): String {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
-            return "Для записи события в календарь нужно разрешение Android на запись календаря. Открой Cade, разреши доступ и повтори запрос."
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+            return "Для создания события нужны разрешения Android на чтение и запись календаря. Открой Cade, разреши доступ и повтори запрос."
         }
         val title = args.optString("title").trim()
         require(title.isNotBlank()) { "Название события не должно быть пустым." }
