@@ -2,7 +2,9 @@ package com.itsnotmyday.cade
 
 import android.Manifest
 import android.content.Context
+import android.content.ClipData
 import android.content.Intent
+import android.widget.Toast
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -24,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -36,6 +39,8 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -95,7 +100,22 @@ class MainActivity : ComponentActivity() {
     private var pendingVoiceMode by mutableStateOf<String?>(null)
     private val wakeReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            pendingVoiceMode = intent?.getStringExtra(WakeWordService.EXTRA_WAKE_MODE)
+            when (intent?.action) {
+                AndroidToolRegistry.ACTION_START_CALL -> {
+                    val number = intent.getStringExtra(AndroidToolRegistry.EXTRA_CALL_NUMBER).orEmpty()
+                    if (number.isNotBlank() &&
+                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
+                        runCatching {
+                            startActivity(Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null)))
+                        }.onFailure {
+                            Toast.makeText(this@MainActivity, "Не удалось начать звонок: ${it.message}", Toast.LENGTH_LONG).show()
+                        }
+                    } else {
+                        Toast.makeText(this@MainActivity, "Не хватает разрешения на телефонные вызовы.", Toast.LENGTH_LONG).show()
+                    }
+                }
+                else -> pendingVoiceMode = intent?.getStringExtra(WakeWordService.EXTRA_WAKE_MODE)
+            }
         }
     }
     private var wakeReceiverRegistered = false
@@ -141,7 +161,10 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         getSharedPreferences("cade", Context.MODE_PRIVATE).edit()
             .putBoolean(WakeWordService.PREF_ACTIVITY_VISIBLE, true).apply()
-        val filter = android.content.IntentFilter(WakeWordService.ACTION_TRIGGER_DICTATION)
+        val filter = android.content.IntentFilter().apply {
+            addAction(WakeWordService.ACTION_TRIGGER_DICTATION)
+            addAction(AndroidToolRegistry.ACTION_START_CALL)
+        }
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             registerReceiver(wakeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
