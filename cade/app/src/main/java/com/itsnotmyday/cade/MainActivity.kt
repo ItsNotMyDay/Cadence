@@ -762,15 +762,68 @@ private fun CadeApp(
                     }
                 } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(messages) { message ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (message.role == "user") Arrangement.End else Arrangement.Start) {
-                            Surface(color = if (message.role == "user") Color(0xFF353044) else MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f, fill = false).fillMaxWidth(.88f)) {
-                                Column(Modifier.padding(14.dp)) {
-                                    if (message.imageData != null) Text("📷 Фото", color = MaterialTheme.colorScheme.primary)
-                                    if (message.text.isNotBlank()) Text(message.text) else if (busy && message.role == "assistant") Text("…")
+                        val isUserMessage = message.role == "user"
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = if (isUserMessage) Arrangement.End else Arrangement.Start
+                        ) {
+                            Column(
+                                modifier = if (isUserMessage) Modifier.fillMaxWidth(.88f)
+                                    else Modifier.weight(1f, fill = false).fillMaxWidth(.88f),
+                                horizontalAlignment = if (isUserMessage) Alignment.End else Alignment.Start
+                            ) {
+                                Surface(
+                                    color = if (isUserMessage) Color(0xFF353044) else MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(Modifier.padding(14.dp)) {
+                                        if (message.imageData != null) Text("📷 Фото", color = MaterialTheme.colorScheme.primary)
+                                        if (message.text.isNotBlank()) {
+                                            SelectionContainer { Text(message.text) }
+                                        } else if (busy && message.role == "assistant") {
+                                            Text("…")
+                                        }
+                                    }
+                                }
+                                if (isUserMessage && (message.text.isNotBlank() || message.imageData != null)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        IconButton(
+                                            onClick = {
+                                                if (message.text.isNotBlank()) {
+                                                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Cade", message.text))
+                                                    Toast.makeText(context, "Сообщение скопировано", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            enabled = message.text.isNotBlank()
+                                        ) {
+                                            Icon(Icons.Default.ContentCopy, contentDescription = "Скопировать сообщение")
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                if (!busy) {
+                                                    pendingImageData = message.imageData?.takeUnless { it == "background-image" }
+                                                    submitMessage(message.text)
+                                                }
+                                            },
+                                            enabled = !busy
+                                        ) {
+                                            Icon(Icons.Default.Replay, contentDescription = "Повторить отправку")
+                                        }
+                                    }
                                 }
                             }
                             if (message.role == "assistant" && message.text.isNotBlank()) {
-                                IconButton(onClick = { tts.language = Locale("ru", "RU"); tts.speak(message.text, TextToSpeech.QUEUE_FLUSH, null, "cade-response") }) {
+                                IconButton(onClick = {
+                                    tts.language = Locale("ru", "RU")
+                                    tts.speak(message.text, TextToSpeech.QUEUE_FLUSH, null, "cade-response")
+                                }) {
                                     Icon(Icons.Default.VolumeUp, contentDescription = "Озвучить ответ")
                                 }
                             }
