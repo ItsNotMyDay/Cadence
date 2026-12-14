@@ -626,7 +626,7 @@ object AndroidToolRegistry {
         val directMatch = if (inputDigits.length >= 5) candidates.indexOfFirst {
             normalizePhoneNumber(it.number) == inputDigits
         } else -1
-        val ordinal = Regex("(?:номер|вариант)?\\s*(\\d{1,2})(?:-?(?:й|ый|ой))?").find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val ordinal = Regex("^(?:(?:номер|вариант)\\s*)?(\\d{1,2})(?:-?(?:й|ый|ой))?$").find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val words = mapOf(
             "первый" to 1, "первую" to 1, "первое" to 1, "первый номер" to 1, "первый вариант" to 1,
             "второй" to 2, "вторую" to 2, "второе" to 2, "второй номер" to 2, "второй вариант" to 2,
