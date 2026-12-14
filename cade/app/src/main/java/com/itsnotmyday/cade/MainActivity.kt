@@ -302,20 +302,29 @@ private fun CadeApp(
     var pendingCallPermissionPrompt by remember { mutableStateOf<String?>(null) }
     var approvedCallPermissionPrompt by remember { mutableStateOf<String?>(null) }
     var pendingCallNeedsContacts by remember { mutableStateOf(true) }
-    var pendingCallNeedsNotifications by remember { mutableStateOf(false) }
+    var pendingCalendarPermissionPrompt by remember { mutableStateOf<String?>(null) }
+    var approvedCalendarPermissionPrompt by remember { mutableStateOf<String?>(null) }
     val callPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val prompt = pendingCallPermissionPrompt
         pendingCallPermissionPrompt = null
         val phoneGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
         val contactsGranted = !pendingCallNeedsContacts ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-        val notificationsGranted = !pendingCallNeedsNotifications ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (prompt != null && phoneGranted && contactsGranted && notificationsGranted) {
+        if (prompt != null && phoneGranted && contactsGranted) {
             approvedCallPermissionPrompt = prompt
         } else if (prompt != null) {
-            errorMessage = "Для звонка нужны разрешения: телефонные вызовы, подтверждение в уведомлениях" +
-                if (pendingCallNeedsContacts) " и контакты." else "."
+            errorMessage = "Для звонка нужны разрешения на телефонные вызовы" +
+                if (pendingCallNeedsContacts) " и чтение контактов." else "."
+        }
+    }
+
+    val calendarWritePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val prompt = pendingCalendarPermissionPrompt
+        pendingCalendarPermissionPrompt = null
+        if (granted && prompt != null) {
+            approvedCalendarPermissionPrompt = prompt
+        } else if (prompt != null) {
+            errorMessage = "Для записи события нужно разрешение на запись календаря."
         }
     }
 
@@ -337,19 +346,30 @@ private fun CadeApp(
             "позвони", "позвонить", "позвоните", "набери", "набрать", "наберите", "набери номер",
             "соверши звонок", "сделай звонок", "сделай вызов", "вызови", "вызвать", "вызовите", "свяжись с"
         ).any { it in normalizedCallPrompt }
-        val hasDirectNumber = Regex("""(?:\+?\d[\d\s().-]{5,})""").containsMatchIn(prompt)
-        val needPhonePermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED
-        val needContactsPermission = !hasDirectNumber &&
+        val hasDirectNumber = AndroidToolRegistry.isPhoneNumberInput(prompt)
+        val calendarRequest = listOf(
+            "запланируй", "запланировать", "добавь в календарь", "добавь событие",
+            "создай событие", "запиши в календарь", "занеси в календарь", "назначь встречу", "поставь встречу"
+        ).any { it in normalizedCallPrompt }
+        val needCalendarWrite = calendarRequest &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED
+        if (needCalendarWrite) {
+            pendingCalendarPermissionPrompt = prompt
+            context.stopService(Intent(context, WakeWordService::class.java))
+            calendarWritePermissionLauncher.launch(Manifest.permission.WRITE_CALENDAR)
+            return@submit
+        }
+        val hasPendingNumberChoice = AndroidToolRegistry.hasPendingCallSelection(context)
+        val needPhonePermission = (explicitCall || hasPendingNumberChoice) &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED
+        val needContactsPermission = explicitCall && !hasDirectNumber &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED
-        val needNotificationPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        if (explicitCall && (needPhonePermission || needContactsPermission || needNotificationPermission)) {
+        if (needPhonePermission || needContactsPermission) {
             pendingCallPermissionPrompt = prompt
-            pendingCallNeedsContacts = !hasDirectNumber
-            pendingCallNeedsNotifications = needNotificationPermission
+            pendingCallNeedsContacts = explicitCall && !hasDirectNumber
             val permissions = buildList {
                 if (needPhonePermission) add(Manifest.permission.CALL_PHONE)
                 if (needContactsPermission) add(Manifest.permission.READ_CONTACTS)
-                if (needNotificationPermission) add(Manifest.permission.POST_NOTIFICATIONS)
             }.toTypedArray()
             context.stopService(Intent(context, WakeWordService::class.java))
             callPermissionLauncher.launch(permissions)
@@ -369,9 +389,9 @@ private fun CadeApp(
             add(CadeChatTurn("system", buildString {
                 append("Ты Cade — помощник с доступом к инструментам Android на этом телефоне. ")
                 append("Не утверждай, что у тебя нет доступа к календарю, будильникам, таймерам или состоянию батареи: ")
-                append("для календаря используй list_calendar_events, для создания события create_calendar_event, ")
+                append("Если пользователь просит что-либо запланировать на дату, создать встречу или добавить событие в календарь, ОБЯЗАТЕЛЬНО используй create_calendar_event, а не save_note и не create_task. Если время не указано, передай дату YYYY-MM-DD и all_day=true, не передавай и не выдумывай время начала или окончания. Событие сразу записывается в системный календарь. Для чтения календаря используй list_calendar_events. ")
                 append("для будильника set_alarm и таймера set_timer используй системное приложение Часы и проси его пропустить промежуточный экран; для батареи get_device_status. ")
-                append("Если пользователь явно просит позвонить, набрать или вызвать человека либо номер, ОБЯЗАТЕЛЬНО вызови call_contact; не отвечай просто инструкцией и не используй search_contacts вместо звонка. Для имени передай query; для номера, продиктованного пользователем, передай phone_number и оставь query пустым. Никогда не инициируй вызов без отдельного подтверждения; при неоднозначном контакте или нескольких номерах попроси уточнить. ")
+                append("Если пользователь явно просит позвонить, набрать или вызвать человека либо номер, ОБЯЗАТЕЛЬНО вызови call_contact. Не используй search_contacts вместо звонка и не отвечай только инструкцией. Если найден один уникальный номер, вызов начинается сразу без дополнительного подтверждения. Если номеров несколько, покажи список и жди выбора; после выбора вызови соответствующий номер немедленно без подтверждения. Считай номера одинаковыми, если после удаления пробелов и знаков остаются те же цифры. ")
                 append("Если инструмент вернул ошибку или запросил разрешение, честно сообщи именно результат. ")
                 append("Текущая дата и время телефона: ")
                 append(java.text.SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm:ss", Locale("ru")).format(java.util.Date()))
@@ -429,6 +449,12 @@ private fun CadeApp(
     LaunchedEffect(approvedCallPermissionPrompt) {
         val prompt = approvedCallPermissionPrompt ?: return@LaunchedEffect
         approvedCallPermissionPrompt = null
+        submitMessage(prompt)
+    }
+
+    LaunchedEffect(approvedCalendarPermissionPrompt) {
+        val prompt = approvedCalendarPermissionPrompt ?: return@LaunchedEffect
+        approvedCalendarPermissionPrompt = null
         submitMessage(prompt)
     }
     LaunchedEffect(busy, queuedVoiceMessage) {
