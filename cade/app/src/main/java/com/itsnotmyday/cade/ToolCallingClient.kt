@@ -152,11 +152,30 @@ object ToolCallingClient {
                 else content.toString().lowercase()
             }.orEmpty()
 
+        val changeVerb = listOf(
+            "измени", "изменить", "поменяй", "поменять", "перенеси", "перенести",
+            "сдвинь", "передвинь", "обнови", "редактируй", "отредактируй",
+            "удали", "удалить", "убери", "отмени", "отменить", "сотри"
+        ).any { it in query }
+        val calendarObject = listOf("событи", "встреч", "календар").any { it in query }
         val function = when {
             listOf("батар", "заряд", "аккумулятор", "процент заряда").any { it in query } ->
                 "get_device_status"
-            listOf("запланируй", "запланировать", "добавь в календарь", "добавь событие", "создай событие", "запиши в календарь", "занеси в календарь", "назначь встречу", "поставь встречу").any { it in query } ->
+            calendarObject && listOf("запланируй", "запланировать", "добавь в календарь", "добавь событие",
+                "создай событие", "запиши в календарь", "занеси в календарь", "назначь встречу", "поставь встречу").any { it in query } ->
                 "create_calendar_event"
+            calendarObject && changeVerb -> "search_calendar_events"
+            listOf("заметк").any { it in query } && changeVerb -> "list_notes"
+            listOf("напоминан").any { it in query } && changeVerb -> "list_reminders"
+            listOf("будильник").any { it in query } &&
+                listOf("измени", "изменить", "поменяй", "поменять", "перенеси", "перенести", "обнови", "редактируй").any { it in query } ->
+                "update_alarm"
+            listOf("будильник").any { it in query } &&
+                listOf("удали", "удалить", "убери", "отмени", "отменить", "сотри").any { it in query } ->
+                "delete_alarm"
+            listOf("будильник").any { it in query } &&
+                listOf("покажи", "список", "какие", "открой").any { it in query } ->
+                "show_alarms"
             listOf("событи", "встреч", "календар", "что запланировано", "мои планы").any { it in query } &&
                 listOf("создай", "добавь", "запиши", "назначь").none { it in query } ->
                 "list_calendar_events"
@@ -164,7 +183,9 @@ object ToolCallingClient {
                 "set_timer"
             listOf("поставь будильник", "разбуди", "будильник на").any { it in query } ->
                 "set_alarm"
-            listOf("позвони", "позвонить", "позвоните", "набери", "набрать", "наберите", "набери номер", "соверши звонок", "соверши вызов", "сделай звонок", "сделай вызов", "вызови номер", "вызови абонента", "вызови", "свяжись с").any { it in query } ->
+            listOf("позвони", "позвонить", "позвоните", "набери", "набрать", "наберите", "набери номер",
+                "соверши звонок", "соверши вызов", "сделай звонок", "сделай вызов", "вызови номер",
+                "вызови абонента", "вызови", "свяжись с").any { it in query } ->
                 "call_contact"
             else -> null
         } ?: return "auto"
