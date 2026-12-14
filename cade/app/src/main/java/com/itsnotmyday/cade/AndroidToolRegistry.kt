@@ -633,10 +633,12 @@ object AndroidToolRegistry {
             "четвертый" to 4, "четвертую" to 4, "четвертое" to 4, "четвертый номер" to 4,
             "пятый" to 5, "пятую" to 5, "пятое" to 5, "пятый номер" to 5
         )
+        val spokenOrdinal = raw.split(Regex("\\s+")).firstNotNullOfOrNull { words[it] }
         val selectedIndex = when {
             directMatch >= 0 -> directMatch
             ordinal != null -> ordinal - 1
             words[raw] != null -> words[raw]!! - 1
+            spokenOrdinal != null -> spokenOrdinal - 1
             raw.startsWith("номер ") && raw.removePrefix("номер ").toIntOrNull() != null -> raw.removePrefix("номер ").toInt() - 1
             else -> return null
         }
