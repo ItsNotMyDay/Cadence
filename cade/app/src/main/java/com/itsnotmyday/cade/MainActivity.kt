@@ -1059,7 +1059,8 @@ private fun CadeApp(
                     val permissionRows = listOf(
                         Triple(Manifest.permission.POST_NOTIFICATIONS, "Уведомления", 7103),
                         Triple(Manifest.permission.READ_CONTACTS, "Контакты", 7102),
-                        Triple(Manifest.permission.READ_CALENDAR, "Календарь", 7101),
+                        Triple(Manifest.permission.READ_CALENDAR, "Чтение календаря", 7101),
+                        Triple(Manifest.permission.WRITE_CALENDAR, "Запись в календарь", 7106),
                         Triple(Manifest.permission.CALL_PHONE, "Телефонные вызовы", 7105),
                         Triple(Manifest.permission.RECORD_AUDIO, "Микрофон", 7104)
                     )
