@@ -3,6 +3,7 @@ package com.itsnotmyday.cade
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.Cursor
@@ -18,6 +19,11 @@ import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Date
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeParseException
 
 /**
  * Local Android capabilities exposed to Cade. Each action is deliberately
@@ -58,8 +64,8 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
         put(tool("delete_task", "Удалить задачу только после явного подтверждения пользователем.",
             """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
-        put(tool("create_calendar_event", "Открыть системный календарь для подтверждения создания события.",
-            """{"type":"object","properties":{"title":{"type":"string"},"start_epoch_ms":{"type":"integer"},"end_epoch_ms":{"type":"integer"},"description":{"type":"string"}},"required":["title","start_epoch_ms","end_epoch_ms"]}"""))
+        put(tool("create_calendar_event", "ОБЯЗАТЕЛЬНО используй для любой просьбы запланировать встречу, событие или дело на конкретную дату. Событие сразу записывается в системный календарь, не создавай заметку или локальную задачу вместо этого. Передавай title и date в формате YYYY-MM-DD. Если пользователь НЕ указал время, передай all_day=true и НЕ придумывай start_epoch_ms/end_epoch_ms. Если время указано, передай start_epoch_ms и при необходимости end_epoch_ms.",
+            """{"type":"object","properties":{"title":{"type":"string"},"date":{"type":"string","description":"Calendar date in local YYYY-MM-DD format."},"all_day":{"type":"boolean","description":"Set true whenever the user did not specify a time."},"start_epoch_ms":{"type":"integer","description":"Local timed event start in Unix milliseconds; omit for all-day events."},"end_epoch_ms":{"type":"integer","description":"Local timed event end in Unix milliseconds; omit if not specified."},"description":{"type":"string"}},"required":["title"]}"""))
         put(tool("open_calendar", "Открыть приложение календаря на устройстве.",
             """{"type":"object","properties":{} }"""))
         put(tool("list_calendar_events", "Показать события календаря за указанный период. Android запросит разрешение на чтение календаря; при первом запросе повтори команду после разрешения.",
@@ -385,20 +391,81 @@ object AndroidToolRegistry {
     }
 
     private fun createCalendarEvent(context: Context, args: JSONObject): String {
-        val start = args.getLong("start_epoch_ms")
-        val end = args.getLong("end_epoch_ms")
-        require(end > start) { "Время окончания должно быть позже начала." }
-        val intent = Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI).apply {
-            putExtra(CalendarContract.Events.TITLE, args.getString("title"))
-            putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
-            putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end)
-            putExtra(CalendarContract.Events.DESCRIPTION, args.optString("description"))
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+            return "Для записи события в календарь нужно разрешение Android на запись календаря. Открой Cade, разреши доступ и повтори запрос."
         }
-        context.startActivity(intent)
-        return "Открыл форму календаря. Событие будет создано только после подтверждения пользователем."
+        val title = args.optString("title").trim()
+        require(title.isNotBlank()) { "Название события не должно быть пустым." }
+        val zone = ZoneId.systemDefault()
+        val dateText = args.optString("date").trim()
+        val startInput = args.optLong("start_epoch_ms", 0L)
+        val eventDate = if (dateText.isNotBlank()) {
+            try {
+                LocalDate.parse(dateText)
+            } catch (_: DateTimeParseException) {
+                throw IllegalArgumentException("Дата события должна быть в формате YYYY-MM-DD.")
+            }
+        } else {
+            require(startInput > 0L) { "Не удалось определить дату события. Уточни дату." }
+            Instant.ofEpochMilli(startInput).atZone(zone).toLocalDate()
+        }
+        val allDay = args.optBoolean("all_day", false) || startInput <= 0L
+        val values = ContentValues().apply {
+            put(CalendarContract.Events.TITLE, title)
+            put(CalendarContract.Events.DESCRIPTION, args.optString("description"))
+            if (allDay) {
+                // All-day events are stored as UTC midnight, with an exclusive end date.
+                put(CalendarContract.Events.DTSTART, eventDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+                put(CalendarContract.Events.DTEND, eventDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+                put(CalendarContract.Events.ALL_DAY, 1)
+                put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
+            } else {
+                val endInput = args.optLong("end_epoch_ms", startInput + 60L * 60L * 1000L)
+                require(endInput > startInput) { "Время окончания должно быть позже начала." }
+                put(CalendarContract.Events.DTSTART, startInput)
+                put(CalendarContract.Events.DTEND, endInput)
+                put(CalendarContract.Events.ALL_DAY, 0)
+                put(CalendarContract.Events.EVENT_TIMEZONE, zone.id)
+            }
+        }
+        val calendarColumns = arrayOf(
+            CalendarContract.Calendars._ID,
+            CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
+            CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL,
+            CalendarContract.Calendars.IS_PRIMARY
+        )
+        var calendarId: Long? = null
+        var calendarName = ""
+        context.contentResolver.query(
+            CalendarContract.Calendars.CONTENT_URI,
+            calendarColumns,
+            "${CalendarContract.Calendars.VISIBLE}=1",
+            null,
+            "${CalendarContract.Calendars.IS_PRIMARY} DESC, ${CalendarContract.Calendars._ID} ASC"
+        )?.use { cursor ->
+            val idIndex = cursor.getColumnIndexOrThrow(CalendarContract.Calendars._ID)
+            val nameIndex = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME)
+            val accessIndex = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL)
+            while (cursor.moveToNext()) {
+                if (cursor.getInt(accessIndex) >= CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR) {
+                    calendarId = cursor.getLong(idIndex)
+                    calendarName = cursor.getString(nameIndex).orEmpty()
+                    break
+                }
+            }
+        }
+        val selectedCalendarId = calendarId
+            ?: return "На устройстве не найден календарь, в который Cade может записывать события. Проверь синхронизацию и права календаря."
+        values.put(CalendarContract.Events.CALENDAR_ID, selectedCalendarId)
+        val eventUri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
+            ?: error("Системный календарь не подтвердил создание события.")
+        return if (allDay) {
+            "Событие «$title» добавлено в календарь «$calendarName» на $eventDate на весь день. ID: ${eventUri.lastPathSegment}."
+        } else {
+            val startLabel = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(Date(startInput))
+            "Событие «$title» добавлено в календарь «$calendarName» на $eventDate в $startLabel. ID: ${eventUri.lastPathSegment}."
+        }
     }
-
 
     private fun openCalendar(context: Context): String {
         val intent = Intent(Intent.ACTION_VIEW).setData(CalendarContract.CONTENT_URI)
