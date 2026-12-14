@@ -318,13 +318,15 @@ private fun CadeApp(
         }
     }
 
-    val calendarWritePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    val calendarWritePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val prompt = pendingCalendarPermissionPrompt
         pendingCalendarPermissionPrompt = null
-        if (granted && prompt != null) {
+        val readGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+        val writeGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
+        if (prompt != null && readGranted && writeGranted) {
             approvedCalendarPermissionPrompt = prompt
         } else if (prompt != null) {
-            errorMessage = "Для записи события нужно разрешение на запись календаря."
+            errorMessage = "Для создания события нужны разрешения на чтение и запись календаря."
         }
     }
 
@@ -351,12 +353,16 @@ private fun CadeApp(
             "запланируй", "запланировать", "добавь в календарь", "добавь событие",
             "создай событие", "запиши в календарь", "занеси в календарь", "назначь встречу", "поставь встречу"
         ).any { it in normalizedCallPrompt }
-        val needCalendarWrite = calendarRequest &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED
-        if (needCalendarWrite) {
+        val needCalendarRead = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED
+        val needCalendarWrite = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED
+        if (calendarRequest && (needCalendarRead || needCalendarWrite)) {
             pendingCalendarPermissionPrompt = prompt
+            val permissions = buildList {
+                if (needCalendarRead) add(Manifest.permission.READ_CALENDAR)
+                if (needCalendarWrite) add(Manifest.permission.WRITE_CALENDAR)
+            }.toTypedArray()
             context.stopService(Intent(context, WakeWordService::class.java))
-            calendarWritePermissionLauncher.launch(Manifest.permission.WRITE_CALENDAR)
+            calendarWritePermissionLauncher.launch(permissions)
             return@submit
         }
         val hasPendingNumberChoice = AndroidToolRegistry.hasPendingCallSelection(context)
