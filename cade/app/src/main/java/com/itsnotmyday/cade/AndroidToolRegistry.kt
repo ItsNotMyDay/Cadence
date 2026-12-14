@@ -2,6 +2,8 @@ package com.itsnotmyday.cade
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityOptions
+import android.graphics.Rect
 import android.content.Context
 import android.content.ContentValues
 import android.content.Intent
@@ -32,6 +34,7 @@ import java.time.format.DateTimeParseException
 object AndroidToolRegistry {
     private const val PREFS = "cade_local_tools"
     private const val REQUEST_READ_CALENDAR = 7101
+    private const val REQUEST_WRITE_CALENDAR = 7106
     private const val REQUEST_READ_CONTACTS = 7102
     private const val REQUEST_CALL_PHONE = 7105
 
@@ -46,8 +49,14 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
         put(tool("search_notes", "Найти локальные заметки по словам в заголовке или тексте.",
             """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
-        put(tool("set_alarm", "Установить будильник через системное приложение Часы. Передавай час и минуты; попроси систему не показывать промежуточный экран.",
+        put(tool("set_alarm", "Установить новый будильник в системном приложении Часы.",
             """{"type":"object","properties":{"hour":{"type":"integer","minimum":0,"maximum":23},"minute":{"type":"integer","minimum":0,"maximum":59},"label":{"type":"string"}},"required":["hour","minute"]}"""))
+        put(tool("show_alarms", "Открыть системное приложение Часы со списком будильников. Сторонние приложения не могут читать внутренний список будильников.",
+            """{"type":"object","properties":{} }"""))
+        put(tool("delete_alarm", "Отключить выбранный будильник Android по label либо hour+minute. Если точная цель не задана или совпадений несколько, используй выбор системных Часов.",
+            """{"type":"object","properties":{"label":{"type":"string"},"hour":{"type":"integer","minimum":0,"maximum":23},"minute":{"type":"integer","minimum":0,"maximum":59}}}"""))
+        put(tool("update_alarm", "Заменить существующий будильник: отключи старый по old_label либо old_hour+old_minute, затем создай новый на hour+minute. Не выдумывай старое время.",
+            """{"type":"object","properties":{"old_label":{"type":"string"},"old_hour":{"type":"integer","minimum":0,"maximum":23},"old_minute":{"type":"integer","minimum":0,"maximum":59},"hour":{"type":"integer","minimum":0,"maximum":23},"minute":{"type":"integer","minimum":0,"maximum":59},"label":{"type":"string"}},"required":["hour","minute"]}"""))
         put(tool("set_timer", "Запустить таймер через системное приложение Часы, попросив систему не показывать промежуточный экран.",
             """{"type":"object","properties":{"seconds":{"type":"integer","minimum":1,"maximum":86400},"label":{"type":"string"}},"required":["seconds"]}"""))
         put(tool("schedule_reminder", "Создать локальное уведомление Cade на указанное время Unix milliseconds. Требуется разрешение на уведомления.",
@@ -56,6 +65,8 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{} }"""))
         put(tool("cancel_reminder", "Отменить напоминание только после явного подтверждения пользователем.",
             """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
+        put(tool("update_reminder", "Изменить напоминание Cade по ID. Сначала найди нужное через list_reminders.",
+            """{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string"},"message":{"type":"string"},"at_epoch_ms":{"type":"integer"}},"required":["id"]}"""))
         put(tool("create_task", "Сохранить задачу локально в Cade, при необходимости указать срок в Unix milliseconds.",
             """{"type":"object","properties":{"title":{"type":"string"},"details":{"type":"string"},"due_epoch_ms":{"type":"integer"}},"required":["title"]}"""))
         put(tool("list_tasks", "Показать незавершённые и выполненные локальные задачи Cade.",
@@ -65,11 +76,17 @@ object AndroidToolRegistry {
         put(tool("delete_task", "Удалить задачу только после явного подтверждения пользователем.",
             """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
         put(tool("create_calendar_event", "ОБЯЗАТЕЛЬНО используй для любой просьбы запланировать встречу, событие или дело на конкретную дату. Событие сразу записывается в системный календарь, не создавай заметку или локальную задачу вместо этого. Передавай title и date в формате YYYY-MM-DD. Если пользователь НЕ указал время, передай all_day=true и НЕ придумывай start_epoch_ms/end_epoch_ms. Если время указано, передай start_epoch_ms и при необходимости end_epoch_ms.",
-            """{"type":"object","properties":{"title":{"type":"string"},"date":{"type":"string","description":"Calendar date in local YYYY-MM-DD format."},"all_day":{"type":"boolean","description":"Set true whenever the user did not specify a time."},"start_epoch_ms":{"type":"integer","description":"Local timed event start in Unix milliseconds; omit for all-day events."},"end_epoch_ms":{"type":"integer","description":"Local timed event end in Unix milliseconds; omit if not specified."},"description":{"type":"string"}},"required":["title","date"]}"""))
+            """{"type":"object","properties":{"title":{"type":"string"},"date":{"type":"string","description":"Calendar date in local YYYY-MM-DD format."},"all_day":{"type":"boolean","description":"Set true whenever the user did not specify a time."},"start_epoch_ms":{"type":"integer","description":"Local timed event start in Unix milliseconds; omit for all-day events."},"end_epoch_ms":{"type":"integer","description":"Local timed event end in Unix milliseconds; omit if not specified."},"description":{"type":"string"},"location":{"type":"string"}},"required":["title","date"]}"""))
         put(tool("open_calendar", "Открыть приложение календаря на устройстве.",
             """{"type":"object","properties":{} }"""))
-        put(tool("list_calendar_events", "Показать события календаря за указанный период. Android запросит разрешение на чтение календаря; при первом запросе повтори команду после разрешения.",
+        put(tool("list_calendar_events", "Показать события календаря за указанный период; результат включает ID каждой записи.",
             """{"type":"object","properties":{"from_epoch_ms":{"type":"integer"},"to_epoch_ms":{"type":"integer"},"limit":{"type":"integer","minimum":1,"maximum":50}}}"""))
+        put(tool("search_calendar_events", "Найти события системного календаря по словам в названии, описании или месте. Возвращает ID; используй перед изменением или удалением.",
+            """{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":50}},"required":["query"]}"""))
+        put(tool("update_calendar_event", "Изменить событие системного календаря по ID из списка или поиска. Передавай только те поля, которые нужно изменить; остальные сохраняются.",
+            """{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string"},"date":{"type":"string","description":"Local YYYY-MM-DD date."},"all_day":{"type":"boolean"},"start_epoch_ms":{"type":"integer"},"end_epoch_ms":{"type":"integer"},"description":{"type":"string"},"location":{"type":"string"}},"required":["id"]}"""))
+        put(tool("delete_calendar_event", "Удалить событие из системного календаря по ID из списка или поиска.",
+            """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"""))
         put(tool("search_contacts", "Найти контакты по имени и показать доступные номера. Требуется отдельное разрешение Android на чтение контактов.",
             """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
         put(tool("call_contact", "ОБЯЗАТЕЛЬНО используй, когда пользователь просит позвонить или набрать человека либо номер. При одном уникальном номере сразу начинай звонок без дополнительного подтверждения. Если найдено несколько уникальных номеров, покажи список, дождись выбора пользователя и после выбора сразу звони. Форматирование номеров не считай различием: сравнивай нормализованные цифры.",
@@ -120,7 +137,28 @@ object AndroidToolRegistry {
                     ?: return null
                 "Отменить напоминание «${reminder.optString("title")}»?"
             }
-            "share_text" -> "Передать текст в другое приложение?\n\n${args.optString("text").take(700)}"
+            "update_reminder" -> {
+                val reminders = JSONArray(prefs.getString("reminders", "[]"))
+                val reminder = (0 until reminders.length()).map { reminders.getJSONObject(it) }.firstOrNull { it.optString("id") == id }
+                    ?: return null
+                "Изменить напоминание «${reminder.optString("title")}»?"
+            }
+            "delete_alarm", "update_alarm" -> {
+                val label = args.optString("label").ifBlank { args.optString("old_label") }
+                val time = if (args.has("old_hour") && args.has("old_minute")) "%02d:%02d".format(args.optInt("old_hour"), args.optInt("old_minute"))
+                    else if (args.has("hour") && args.has("minute")) "%02d:%02d".format(args.optInt("hour"), args.optInt("minute")) else ""
+                val identity = label.ifBlank { time }.ifBlank { "выбранный системными Часами будильник" }
+                if (name == "delete_alarm") "Удалить будильник «$identity»?"
+                else "Заменить будильник «$identity» на %02d:%02d?".format(args.optInt("hour"), args.optInt("minute"))
+            }
+            "update_calendar_event", "delete_calendar_event" -> {
+                val event = loadCalendarEvent(context, id) ?: return null
+                val title = event.optString("title").ifBlank { "Без названия" }
+                val date = formatCalendarEvent(event)
+                if (name == "delete_calendar_event") "Удалить событие «$title» ($date)? Это действие нельзя отменить."
+                else "Изменить событие «$title» ($date)?"
+            }
+            "share_text" -> "Передать текст в другое приложение?\\n\\n${args.optString("text").take(700)}"
 
             else -> null
         }
@@ -135,10 +173,14 @@ object AndroidToolRegistry {
                 "delete_note" -> deleteNote(context, args)
                 "search_notes" -> searchNotes(context, args)
                 "set_alarm" -> setAlarm(context, args)
+                "show_alarms" -> showAlarms(context)
+                "delete_alarm" -> deleteAlarm(context, args)
+                "update_alarm" -> updateAlarm(context, args)
                 "set_timer" -> setTimer(context, args)
                 "schedule_reminder" -> scheduleReminder(context, args)
                 "list_reminders" -> listReminders(context)
                 "cancel_reminder" -> cancelReminder(context, args)
+                "update_reminder" -> updateReminder(context, args)
                 "create_task" -> createTask(context, args)
                 "list_tasks" -> listTasks(context, args)
                 "complete_task" -> completeTask(context, args)
@@ -146,6 +188,9 @@ object AndroidToolRegistry {
                 "create_calendar_event" -> createCalendarEvent(context, args)
                 "open_calendar" -> openCalendar(context)
                 "list_calendar_events" -> listCalendarEvents(context, args)
+                "search_calendar_events" -> searchCalendarEvents(context, args)
+                "update_calendar_event" -> updateCalendarEvent(context, args)
+                "delete_calendar_event" -> deleteCalendarEvent(context, args)
                 "search_contacts" -> searchContacts(context, args)
                 "call_contact" -> callContact(context, args)
                 "get_device_status" -> getDeviceStatus(context)
@@ -225,6 +270,93 @@ object AndroidToolRegistry {
         if (matches.isEmpty()) return "По запросу «$query» заметок не найдено."
         return matches.joinToString("\n\n") { "ID: ${it.optString("id")}\n${it.optString("title")}\n${it.optString("content")}" }
     }
+    private fun showAlarms(context: Context): String {
+        val intent = Intent(AlarmClock.ACTION_SHOW_ALARMS)
+        if (intent.resolveActivity(context.packageManager) == null) {
+            return "Системное приложение Часы не поддерживает открытие списка будильников."
+        }
+        launchExternalActivity(context, intent)
+        return "Открыл список будильников в системном приложении Часы. Android не разрешает Cade читать их внутренний список напрямую."
+    }
+
+    private fun dismissAlarmIntent(args: JSONObject): Intent {
+        val intent = Intent(AlarmClock.ACTION_DISMISS_ALARM)
+        val label = args.optString("label").ifBlank { args.optString("old_label") }.trim()
+        when {
+            label.isNotBlank() -> {
+                intent.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_LABEL)
+                intent.putExtra(AlarmClock.EXTRA_MESSAGE, label)
+            }
+            args.has("hour") && args.has("minute") -> {
+                intent.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_TIME)
+                intent.putExtra(AlarmClock.EXTRA_HOUR, args.getInt("hour"))
+                intent.putExtra(AlarmClock.EXTRA_MINUTES, args.getInt("minute"))
+            }
+            args.has("old_hour") && args.has("old_minute") -> {
+                intent.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_TIME)
+                intent.putExtra(AlarmClock.EXTRA_HOUR, args.getInt("old_hour"))
+                intent.putExtra(AlarmClock.EXTRA_MINUTES, args.getInt("old_minute"))
+            }
+        }
+        return intent
+    }
+
+    private fun deleteAlarm(context: Context, args: JSONObject): String {
+        if (args.has("hour") || args.has("minute")) {
+            require(args.has("hour") && args.has("minute") &&
+                args.getInt("hour") in 0..23 && args.getInt("minute") in 0..59) {
+                "Для выбора будильника по времени нужны корректные hour и minute."
+            }
+        }
+        val intent = dismissAlarmIntent(args)
+        require(intent.resolveActivity(context.packageManager) != null) {
+            "Системное приложение Часы не поддерживает команду удаления будильника."
+        }
+        launchExternalActivity(context, intent)
+        return "Передал системным Часам команду отключить выбранный будильник. Если совпадений несколько, Часы попросят выбрать нужный."
+    }
+
+    private fun updateAlarm(context: Context, args: JSONObject): String {
+        val hasLabel = args.optString("old_label").isNotBlank()
+        val hasOldTime = args.has("old_hour") && args.has("old_minute")
+        require(hasLabel || hasOldTime) { "Укажи старое время будильника или его название, чтобы не заменить не тот будильник." }
+        require(args.getInt("hour") in 0..23 && args.getInt("minute") in 0..59) { "Некорректное новое время будильника." }
+        if (hasOldTime) require(args.getInt("old_hour") in 0..23 && args.getInt("old_minute") in 0..59) {
+            "Некорректное старое время будильника."
+        }
+        val dismiss = dismissAlarmIntent(args)
+        require(dismiss.resolveActivity(context.packageManager) != null) {
+            "Системное приложение Часы не поддерживает удаление существующего будильника."
+        }
+        launchExternalActivity(context, dismiss)
+        val label = args.optString("label").trim().ifBlank { args.optString("old_label").ifBlank { "Будильник Cade" } }
+        val result = setAlarm(context, JSONObject().put("hour", args.getInt("hour"))
+            .put("minute", args.getInt("minute")).put("label", label))
+        return "Передал системным Часам команду отключить старый и установить новый будильник. $result"
+    }
+
+    fun detectWindowModeSupport(context: Context): Boolean {
+        return android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
+            context.packageManager.hasSystemFeature("android.software.freeform_window_management")
+    }
+
+    private fun launchExternalActivity(context: Context, intent: Intent): Boolean {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (detectWindowModeSupport(context)) {
+            val metrics = context.resources.displayMetrics
+            val width = (metrics.widthPixels * 0.78f).toInt().coerceAtLeast(480)
+            val height = (metrics.heightPixels * 0.72f).toInt().coerceAtLeast(640)
+            val left = ((metrics.widthPixels - width) / 2).coerceAtLeast(0)
+            val top = ((metrics.heightPixels - height) / 3).coerceAtLeast(0)
+            val bounds = Rect(left, top, left + width, top + height)
+            val options = ActivityOptions.makeBasic().setLaunchBounds(bounds)
+            context.startActivity(intent, options.toBundle())
+            return true
+        }
+        context.startActivity(intent)
+        return false
+    }
+
     private fun setAlarm(context: Context, args: JSONObject): String {
         val hour = args.getInt("hour")
         val minute = args.getInt("minute")
@@ -241,7 +373,7 @@ object AndroidToolRegistry {
             return "В Android не найдено приложение, которое умеет устанавливать системные будильники."
         }
         return try {
-            context.startActivity(intent)
+            launchExternalActivity(context, intent)
             "Передал системному приложению Часы команду установить будильник на %02d:%02d («%s»). Cade попросил не показывать экран настройки.".format(hour, minute, label)
         } catch (e: Exception) {
             "Не удалось передать будильник системному приложению Часы из фонового режима: ${e.message ?: e.javaClass.simpleName}. Открой Cade и повтори запрос."
@@ -262,7 +394,7 @@ object AndroidToolRegistry {
             return "В Android не найдено приложение, которое умеет запускать системные таймеры."
         }
         return try {
-            context.startActivity(intent)
+            launchExternalActivity(context, intent)
             "Передал системному приложению Часы команду запустить таймер на $seconds сек. («$label»). Cade попросил не показывать экран настройки."
         } catch (e: Exception) {
             "Не удалось передать таймер системному приложению Часы из фонового режима: ${e.message ?: e.javaClass.simpleName}. Открой Cade и повтори запрос."
@@ -306,6 +438,27 @@ object AndroidToolRegistry {
         ReminderScheduler.cancel(context, id)
         ReminderScheduler.remove(context, id)
         return "Напоминание отменено."
+    }
+
+    private fun updateReminder(context: Context, args: JSONObject): String {
+        val id = args.getString("id")
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val reminders = JSONArray(prefs.getString("reminders", "[]"))
+        for (i in 0 until reminders.length()) {
+            val item = reminders.optJSONObject(i) ?: continue
+            if (item.optString("id") != id) continue
+            val at = if (args.has("at_epoch_ms")) args.getLong("at_epoch_ms") else item.optLong("at_epoch_ms")
+            require(at > System.currentTimeMillis() + 1000L) { "Новое время напоминания должно быть в будущем." }
+            val title = if (args.has("title")) args.getString("title").trim() else item.optString("title")
+            val message = if (args.has("message")) args.getString("message").trim() else item.optString("message")
+            require(title.isNotBlank()) { "Название напоминания не должно быть пустым." }
+            item.put("title", title).put("message", message).put("at_epoch_ms", at)
+            prefs.edit().putString("reminders", reminders.toString()).apply()
+            ReminderScheduler.cancel(context, id)
+            ReminderScheduler.schedule(context, id, title, message, at)
+            return "Напоминание «$title» обновлено: ${DateFormat.format("dd.MM.yyyy HH:mm", Date(at))}."
+        }
+        return "Напоминание с ID $id не найдено."
     }
 
     private fun createTask(context: Context, args: JSONObject): String {
@@ -372,10 +525,7 @@ object AndroidToolRegistry {
     }
 
     private fun createCalendarEvent(context: Context, args: JSONObject): String {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
-            return "Для создания события нужны разрешения Android на чтение и запись календаря. Открой Cade, разреши доступ и повтори запрос."
-        }
+        ensureCalendarPermissions(context)?.let { return it }
         val title = args.optString("title").trim()
         require(title.isNotBlank()) { "Название события не должно быть пустым." }
         val zone = ZoneId.systemDefault()
@@ -395,6 +545,7 @@ object AndroidToolRegistry {
         val values = ContentValues().apply {
             put(CalendarContract.Events.TITLE, title)
             put(CalendarContract.Events.DESCRIPTION, args.optString("description"))
+            put(CalendarContract.Events.EVENT_LOCATION, args.optString("location"))
             if (allDay) {
                 // All-day events are stored as UTC midnight, with an exclusive end date.
                 put(CalendarContract.Events.DTSTART, eventDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
@@ -449,11 +600,156 @@ object AndroidToolRegistry {
         }
     }
 
+    private fun ensureCalendarPermissions(context: Context): String? {
+        val missing = listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+            .filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) return null
+        val activity = context as? Activity
+            ?: return "Для изменения календаря нужны разрешения на чтение и запись. Открой Cade на экране и повтори запрос."
+        activity.runOnUiThread {
+            if (!activity.isFinishing) activity.requestPermissions(missing.toTypedArray(), REQUEST_WRITE_CALENDAR)
+        }
+        return "Android запросил разрешения на чтение и запись календаря. После выдачи разрешений повтори команду."
+    }
+
+    private fun loadCalendarEvent(context: Context, id: String): JSONObject? {
+        val eventId = id.toLongOrNull() ?: return null
+        val projection = arrayOf(
+            CalendarContract.Events._ID, CalendarContract.Events.TITLE,
+            CalendarContract.Events.DTSTART, CalendarContract.Events.DTEND,
+            CalendarContract.Events.ALL_DAY, CalendarContract.Events.DESCRIPTION,
+            CalendarContract.Events.EVENT_LOCATION, CalendarContract.Events.EVENT_TIMEZONE
+        )
+        return context.contentResolver.query(
+            CalendarContract.Events.CONTENT_URI, projection,
+            "${CalendarContract.Events._ID}=? AND ${CalendarContract.Events.DELETED}=0",
+            arrayOf(eventId.toString()), null
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            JSONObject()
+                .put("id", cursor.getLong(0))
+                .put("title", cursor.getString(1).orEmpty())
+                .put("start", cursor.getLong(2))
+                .put("end", cursor.getLong(3))
+                .put("all_day", cursor.getInt(4) != 0)
+                .put("description", cursor.getString(5).orEmpty())
+                .put("location", cursor.getString(6).orEmpty())
+                .put("timezone", cursor.getString(7).orEmpty())
+        }
+    }
+
+    private fun formatCalendarEvent(event: JSONObject): String {
+        val start = event.optLong("start")
+        return if (event.optBoolean("all_day")) {
+            Instant.ofEpochMilli(start).atZone(ZoneOffset.UTC).toLocalDate().toString() + ", весь день"
+        } else DateFormat.format("dd.MM.yyyy HH:mm", Date(start)).toString()
+    }
+
+    private fun searchCalendarEvents(context: Context, args: JSONObject): String {
+        ensurePermission(context, Manifest.permission.READ_CALENDAR, REQUEST_READ_CALENDAR, "чтение календаря")?.let { return it }
+        val query = args.optString("query").trim()
+        require(query.isNotBlank()) { "Укажи название или часть названия события." }
+        val limit = args.optInt("limit", 30).coerceIn(1, 50)
+        val projection = arrayOf(
+            CalendarContract.Events._ID, CalendarContract.Events.TITLE,
+            CalendarContract.Events.DTSTART, CalendarContract.Events.DTEND,
+            CalendarContract.Events.ALL_DAY, CalendarContract.Events.EVENT_LOCATION
+        )
+        val rows = mutableListOf<String>()
+        context.contentResolver.query(
+            CalendarContract.Events.CONTENT_URI, projection,
+            "(${CalendarContract.Events.TITLE} LIKE ? OR ${CalendarContract.Events.DESCRIPTION} LIKE ? OR ${CalendarContract.Events.EVENT_LOCATION} LIKE ?) AND ${CalendarContract.Events.DELETED}=0",
+            arrayOf("%$query%", "%$query%", "%$query%"),
+            "${CalendarContract.Events.DTSTART} DESC"
+        )?.use { cursor ->
+            while (cursor.moveToNext() && rows.size < limit) {
+                val event = JSONObject()
+                    .put("id", cursor.getLong(0)).put("title", cursor.getString(1).orEmpty())
+                    .put("start", cursor.getLong(2)).put("end", cursor.getLong(3))
+                    .put("all_day", cursor.getInt(4) != 0).put("location", cursor.getString(5).orEmpty())
+                rows += "ID: ${event.optString("id")}\n${event.optString("title")} — ${formatCalendarEvent(event)}" +
+                    event.optString("location").takeIf { it.isNotBlank() }?.let { "\nМесто: $it" }.orEmpty()
+            }
+        }
+        return if (rows.isEmpty()) "События по запросу «$query» не найдены." else rows.joinToString("\n\n")
+    }
+
+    private fun updateCalendarEvent(context: Context, args: JSONObject): String {
+        ensureCalendarPermissions(context)?.let { return it }
+        val id = args.getString("id")
+        val current = loadCalendarEvent(context, id) ?: return "Событие с ID $id не найдено."
+        val values = ContentValues()
+        if (args.has("title")) {
+            val title = args.getString("title").trim()
+            require(title.isNotBlank()) { "Название события не может быть пустым." }
+            values.put(CalendarContract.Events.TITLE, title)
+        }
+        if (args.has("description")) values.put(CalendarContract.Events.DESCRIPTION, args.getString("description"))
+        if (args.has("location")) values.put(CalendarContract.Events.EVENT_LOCATION, args.getString("location"))
+
+        val changesTime = args.has("date") || args.has("start_epoch_ms") || args.has("end_epoch_ms") || args.has("all_day")
+        if (changesTime) {
+            val zone = ZoneId.systemDefault()
+            val oldStart = current.optLong("start")
+            val oldEnd = current.optLong("end")
+            val oldAllDay = current.optBoolean("all_day")
+            val date = if (args.has("date")) {
+                try { LocalDate.parse(args.getString("date")) }
+                catch (_: DateTimeParseException) { throw IllegalArgumentException("Дата должна быть в формате YYYY-MM-DD.") }
+            } else if (oldAllDay) {
+                Instant.ofEpochMilli(oldStart).atZone(ZoneOffset.UTC).toLocalDate()
+            } else {
+                Instant.ofEpochMilli(oldStart).atZone(zone).toLocalDate()
+            }
+            val allDay = args.optBoolean("all_day", oldAllDay)
+            if (allDay) {
+                values.put(CalendarContract.Events.DTSTART, date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+                values.put(CalendarContract.Events.DTEND, date.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+                values.put(CalendarContract.Events.ALL_DAY, 1)
+                values.put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
+            } else {
+                val start = when {
+                    args.has("start_epoch_ms") -> args.getLong("start_epoch_ms")
+                    args.has("date") && !oldAllDay -> {
+                        val localTime = Instant.ofEpochMilli(oldStart).atZone(zone).toLocalTime()
+                        date.atTime(localTime).atZone(zone).toInstant().toEpochMilli()
+                    }
+                    args.has("date") -> date.atStartOfDay(zone).toInstant().toEpochMilli()
+                    else -> oldStart
+                }
+                val duration = (oldEnd - oldStart).takeIf { it > 0L } ?: 3_600_000L
+                val end = if (args.has("end_epoch_ms")) args.getLong("end_epoch_ms")
+                    else if (args.has("start_epoch_ms") || args.has("date")) start + duration else oldEnd
+                require(end > start) { "Время окончания должно быть позже начала." }
+                values.put(CalendarContract.Events.DTSTART, start)
+                values.put(CalendarContract.Events.DTEND, end)
+                values.put(CalendarContract.Events.ALL_DAY, 0)
+                values.put(CalendarContract.Events.EVENT_TIMEZONE, zone.id)
+            }
+        }
+        require(values.size() > 0) { "Не указано, что именно изменить." }
+        val uri = android.content.ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id.toLong())
+        val changed = context.contentResolver.update(uri, values, null, null)
+        val newTitle = if (args.has("title")) args.optString("title") else current.optString("title")
+        return if (changed > 0) "Событие «$newTitle» обновлено."
+        else "Календарь не подтвердил изменение события с ID $id."
+    }
+
+    private fun deleteCalendarEvent(context: Context, args: JSONObject): String {
+        ensureCalendarPermissions(context)?.let { return it }
+        val id = args.getString("id")
+        val event = loadCalendarEvent(context, id) ?: return "Событие с ID $id не найдено."
+        val uri = android.content.ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id.toLong())
+        val deleted = context.contentResolver.delete(uri, null, null)
+        return if (deleted > 0) "Событие «${event.optString("title")}» удалено из календаря."
+        else "Календарь не подтвердил удаление события с ID $id."
+    }
+
     private fun openCalendar(context: Context): String {
         val intent = Intent(Intent.ACTION_VIEW).setData(CalendarContract.CONTENT_URI)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         require(intent.resolveActivity(context.packageManager) != null) { "На устройстве не найдено приложение календаря." }
-        context.startActivity(intent)
+        launchExternalActivity(context, intent)
         return "Открыл приложение календаря."
     }
 
@@ -491,6 +787,7 @@ object AndroidToolRegistry {
             "${CalendarContract.Events.DTSTART} ASC"
         )
         cursor?.use {
+            val idIndex = it.getColumnIndexOrThrow(CalendarContract.Events._ID)
             val titleIndex = it.getColumnIndexOrThrow(CalendarContract.Events.TITLE)
             val startIndex = it.getColumnIndexOrThrow(CalendarContract.Events.DTSTART)
             val endIndex = it.getColumnIndexOrThrow(CalendarContract.Events.DTEND)
@@ -500,7 +797,7 @@ object AndroidToolRegistry {
                 val start = it.getLong(startIndex)
                 val end = it.getLong(endIndex)
                 val location = it.getString(locationIndex).orEmpty()
-                rows += "${DateFormat.format("dd.MM.yyyy HH:mm", Date(start))}–${DateFormat.format("HH:mm", Date(end))}: $title" +
+                rows += "ID: ${it.getLong(idIndex)}\n" + "${DateFormat.format("dd.MM.yyyy HH:mm", Date(start))}–${DateFormat.format("HH:mm", Date(end))}: $title" +
                     if (location.isNotBlank()) " — $location" else ""
             }
         }
@@ -734,7 +1031,7 @@ object AndroidToolRegistry {
         require(query.isNotBlank()) { "Поисковый запрос пуст." }
         val intent = Intent(Intent.ACTION_WEB_SEARCH).putExtra("query", query)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        launchExternalActivity(context, intent)
         return "Открыл системный поиск по запросу: $query"
     }
 
@@ -762,7 +1059,7 @@ object AndroidToolRegistry {
             "general" -> android.provider.Settings.ACTION_SETTINGS
             else -> throw IllegalArgumentException("Неизвестный раздел настроек.")
         }
-        context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        launchExternalActivity(context, Intent(action))
         return "Открыл раздел системных настроек: $section."
     }
 
@@ -771,16 +1068,15 @@ object AndroidToolRegistry {
         require(packageName.isNotBlank()) { "Не указан package name." }
         val launch = context.packageManager.getLaunchIntentForPackage(packageName)
             ?: return "Не могу открыть приложение '$packageName': оно не найдено или Android скрыл его из списка доступных приложений."
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(launch)
-        return "Запустил приложение $packageName."
+        val inWindow = launchExternalActivity(context, launch)
+        return if (inWindow) "Открыл приложение $packageName в отдельном окне." else "Запустил приложение $packageName."
     }
 
     private fun openCamera(context: Context): String {
         val intent = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         require(intent.resolveActivity(context.packageManager) != null) { "На устройстве не найдено приложение камеры." }
-        context.startActivity(intent)
+        launchExternalActivity(context, intent)
         return "Открыл камеру. Сделать снимок и сохранить его может пользователь."
     }
 
@@ -788,7 +1084,7 @@ object AndroidToolRegistry {
         val text = args.getString("text")
         require(text.isNotBlank()) { "Нечего отправлять." }
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-        context.startActivity(Intent.createChooser(send, "Поделиться через Cade").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        launchExternalActivity(context, Intent.createChooser(send, "Поделиться через Cade"))
         return "Открыл системное меню отправки текста."
     }
 }
