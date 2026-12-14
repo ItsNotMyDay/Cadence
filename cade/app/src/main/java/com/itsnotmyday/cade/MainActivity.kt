@@ -127,6 +127,9 @@ class MainActivity : ComponentActivity() {
         confirmCallOnResume = intent.getBooleanExtra(CadeResponseService.EXTRA_CONFIRM_BACKGROUND_CALL, false)
         window.statusBarColor = android.graphics.Color.rgb(17, 18, 24)
         window.navigationBarColor = android.graphics.Color.rgb(17, 18, 24)
+        val supportsFreeformWindows = AndroidToolRegistry.detectWindowModeSupport(this)
+        getSharedPreferences("cade", Context.MODE_PRIVATE).edit()
+            .putBoolean("freeform_window_support", supportsFreeformWindows).apply()
         setContent {
             CadeApp(
                 pendingVoiceMode = pendingVoiceMode,
@@ -326,7 +329,7 @@ private fun CadeApp(
         if (prompt != null && readGranted && writeGranted) {
             approvedCalendarPermissionPrompt = prompt
         } else if (prompt != null) {
-            errorMessage = "Для создания события нужны разрешения на чтение и запись календаря."
+            errorMessage = "Для этого действия нужны разрешения на чтение и запись календаря."
         }
     }
 
@@ -349,10 +352,15 @@ private fun CadeApp(
             "соверши звонок", "сделай звонок", "сделай вызов", "вызови", "вызвать", "вызовите", "свяжись с"
         ).any { it in normalizedCallPrompt }
         val hasDirectNumber = AndroidToolRegistry.isPhoneNumberInput(prompt) || Regex("""(?:\+?\d[\d\s().-]{5,})""").containsMatchIn(prompt)
-        val calendarRequest = listOf(
+        val createsCalendarEvent = listOf(
             "запланируй", "запланировать", "добавь в календарь", "добавь событие",
             "создай событие", "запиши в календарь", "занеси в календарь", "назначь встречу", "поставь встречу"
         ).any { it in normalizedCallPrompt }
+        val changesCalendarEvent = listOf("событи", "встреч", "календар").any { it in normalizedCallPrompt } &&
+            listOf("измени", "изменить", "поменяй", "поменять", "перенеси", "перенести", "сдвинь",
+                "передвинь", "обнови", "редактируй", "отредактируй", "удали", "удалить", "убери",
+                "отмени", "отменить", "сотри").any { it in normalizedCallPrompt }
+        val calendarRequest = createsCalendarEvent || changesCalendarEvent
         val needCalendarRead = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED
         val needCalendarWrite = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED
         if (calendarRequest && (needCalendarRead || needCalendarWrite)) {
@@ -395,8 +403,9 @@ private fun CadeApp(
             add(CadeChatTurn("system", buildString {
                 append("Ты Cade — помощник с доступом к инструментам Android на этом телефоне. ")
                 append("Не утверждай, что у тебя нет доступа к календарю, будильникам, таймерам или состоянию батареи: ")
-                append("Если пользователь просит что-либо запланировать на дату, создать встречу или добавить событие в календарь, ОБЯЗАТЕЛЬНО используй create_calendar_event, а не save_note и не create_task. Если время не указано, передай дату YYYY-MM-DD и all_day=true, не передавай и не выдумывай время начала или окончания. Событие сразу записывается в системный календарь. Для чтения календаря используй list_calendar_events. ")
-                append("для будильника set_alarm и таймера set_timer используй системное приложение Часы и проси его пропустить промежуточный экран; для батареи get_device_status. ")
+                append("Для создания события в календаре ОБЯЗАТЕЛЬНО используй create_calendar_event; если время не указано, передай date YYYY-MM-DD и all_day=true. Для поиска используй search_calendar_events, для просмотра периода list_calendar_events. Перед изменением или удалением найди запись и возьми её ID из результата, затем используй update_calendar_event или delete_calendar_event. Не используй заметки вместо календаря. ")
+                append("Для редактирования или удаления заметок сначала вызови list_notes или search_notes, затем update_note или delete_note с настоящим ID. Для локальных напоминаний используй list_reminders, затем update_reminder или cancel_reminder. Не выдумывай ID. ")
+                append("Для будильников set_alarm создаёт новый. show_alarms открывает список системных Часов, delete_alarm отключает будильник по названию или времени, update_alarm заменяет старый по old_label либо old_hour+old_minute и устанавливает новый. Android не даёт читать список будильников напрямую. Таймер — set_timer; батарея — get_device_status. ")
                 append("Если пользователь явно просит позвонить, набрать или вызвать человека либо номер, ОБЯЗАТЕЛЬНО вызови call_contact. Не используй search_contacts вместо звонка и не отвечай только инструкцией. Если найден один уникальный номер, вызов начинается сразу без дополнительного подтверждения. Если номеров несколько, покажи список и жди выбора; после выбора вызови соответствующий номер немедленно без подтверждения. Считай номера одинаковыми, если после удаления пробелов и знаков остаются те же цифры. ")
                 append("Если инструмент вернул ошибку или запросил разрешение, честно сообщи именно результат. ")
                 append("Текущая дата и время телефона: ")
