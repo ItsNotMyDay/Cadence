@@ -625,13 +625,14 @@ object AndroidToolRegistry {
         val directMatch = if (inputDigits.length >= 5) candidates.indexOfFirst {
             normalizePhoneNumber(it.number) == inputDigits
         } else -1
-        val ordinal = Regex("^(?:номер\\s*)?(\\d{1,2})$").find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val ordinal = Regex("^(?:(?:номер|вариант)\\s*)?(\\d{1,2})(?:-?(?:й|ый|ой))?$").find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val words = mapOf(
             "первый" to 1, "первую" to 1, "первое" to 1, "первый номер" to 1, "первый вариант" to 1,
             "второй" to 2, "вторую" to 2, "второе" to 2, "второй номер" to 2, "второй вариант" to 2,
             "третий" to 3, "третью" to 3, "третье" to 3, "третий номер" to 3, "третий вариант" to 3,
             "четвертый" to 4, "четвертую" to 4, "четвертое" to 4, "четвертый номер" to 4,
-            "пятый" to 5, "пятую" to 5, "пятое" to 5, "пятый номер" to 5
+            "пятый" to 5, "пятую" to 5, "пятое" to 5, "пятый номер" to 5,
+            "один" to 1, "одна" to 1, "два" to 2, "две" to 2, "три" to 3, "четыре" to 4, "пять" to 5
         )
         val spokenOrdinal = raw.split(Regex("\\s+")).firstNotNullOfOrNull { words[it] }
         val selectedIndex = when {
