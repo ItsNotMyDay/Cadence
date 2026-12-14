@@ -1069,7 +1069,7 @@ object AndroidToolRegistry {
         val launch = context.packageManager.getLaunchIntentForPackage(packageName)
             ?: return "Не могу открыть приложение '$packageName': оно не найдено или Android скрыл его из списка доступных приложений."
         val inWindow = launchExternalActivity(context, launch)
-        return if (inWindow) "Открыл приложение $packageName в отдельном окне." else "Запустил приложение $packageName."
+        return if (inWindow) "Передал Android запрос открыть приложение $packageName в отдельном окне; если само приложение не поддерживает изменение размера, система может развернуть его на весь экран." else "Запустил приложение $packageName."
     }
 
     private fun openCamera(context: Context): String {
