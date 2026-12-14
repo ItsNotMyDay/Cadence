@@ -25,6 +25,13 @@ object ToolCallingClient {
         onCallCreated: (Call?) -> Unit = {},
         onDelta: suspend (String) -> Unit
     ) {
+        val latestUserText = history.lastOrNull { it.role == "user" }?.content
+            ?.let { if (it is String) it else it.toString() }.orEmpty()
+        AndroidToolRegistry.resolvePendingCallSelection(context, latestUserText)?.let { result ->
+            onDelta(result)
+            return
+        }
+
         val turns = JSONArray().apply {
             history.forEach { put(JSONObject().put("role", it.role).put("content", it.content)) }
         }
@@ -117,6 +124,11 @@ object ToolCallingClient {
                 }
                 results.add(id to result)
             }
+            val directChoiceList = results.firstOrNull { it.second.startsWith("Нашёл несколько уникальных номеров") }
+            if (directChoiceList != null) {
+                onDelta(directChoiceList.second)
+                return
+            }
             turns.put(JSONObject()
                 .put("role", "assistant")
                 .put("content", if (assistantText.isBlank()) JSONObject.NULL else assistantText)
@@ -150,7 +162,9 @@ object ToolCallingClient {
                 "set_timer"
             listOf("поставь будильник", "разбуди", "будильник на").any { it in query } ->
                 "set_alarm"
-            listOf("позвони", "позвонить", "позвоните", "набери", "наберите", "набрать", "соверши звонок", "соверши вызов", "сделай звонок", "сделай вызов", "вызови номер", "вызови абонента", "вызови", "свяжись с").any { it in query } ->
+            listOf("запланируй", "запланировать", "добавь в календарь", "добавь событие", "создай событие", "запиши в календарь", "занеси в календарь", "назначь встречу", "поставь встречу").any { it in query } ->
+                "create_calendar_event"
+            listOf("позвони", "позвонить", "позвоните", "набери", "набрать", "наберите", "набери номер", "соверши звонок", "соверши вызов", "сделай звонок", "сделай вызов", "вызови номер", "вызови абонента", "вызови", "свяжись с").any { it in query } ->
                 "call_contact"
             else -> null
         } ?: return "auto"
