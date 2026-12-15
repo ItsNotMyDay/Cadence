@@ -7,6 +7,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 internal data class CalendarEventDraft(
@@ -27,7 +28,8 @@ internal data class CalendarEventDraft(
     }
 
     fun modelDateTime(): String =
-        (time?.let { date.atTime(it) } ?: date.atStartOfDay()).toString()
+        (time?.let { date.atTime(it) } ?: date.atStartOfDay())
+            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
 }
 
 /**
@@ -61,9 +63,9 @@ internal object CalendarCommandParser {
             "через\\s+(?:\\d+|один|два|три|четыре|пять|шесть)\\s+дн[а-яё]*|через\\s+недел[юи])\\b"
     )
     private val weekdayDate = Regex(
-        "(?iu)\\b(?:(?:в|на|next)\\s+)?(?:(следующ(?:ий|ую|ее|ие)|следующей)\\s+)?" +
+        "(?iu)\\b(?:(в|на|next)\\s+)?(?:(следующ(?:ий|ую|ее|ие)|следующей)\\s+)?" +
             "(понедельник(?:а|у|ом|е)?|вторник(?:а|у|ом|е)?|сред(?:а|у|ы|ой|е)|" +
-            "четверг(?:а|у|ом|е)?|пятниц(?:а|у|ей)|суббот(?:а|у|ой|е)|" +
+            "четверг(?:а|у|ом|е)?|пятниц(?:а|у|ей|е)|суббот(?:а|у|ой|е)|" +
             "воскресень(?:е|я|ю|ем|и)|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\\b"
     )
 
@@ -181,8 +183,8 @@ internal object CalendarCommandParser {
         }
 
         weekdayDate.find(message)?.let { match ->
-            val phrase = match.groupValues[2].lowercase(Locale.ROOT).replace('ё', 'е')
-            val nextWeek = match.groupValues[1].isNotBlank() || message.substring(0, match.range.first).trimEnd().endsWith("next", ignoreCase = true)
+            val phrase = match.groupValues[3].lowercase(Locale.ROOT).replace('ё', 'е')
+            val nextWeek = match.groupValues[1].equals("next", ignoreCase = true) || match.groupValues[2].isNotBlank()
             val day = weekdayNumber(phrase) ?: return null
             val target = DayOfWeek.of(day)
             val date = today.with(if (nextWeek) TemporalAdjusters.next(target) else TemporalAdjusters.nextOrSame(target))
