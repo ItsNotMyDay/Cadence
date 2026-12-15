@@ -22,6 +22,12 @@ internal object MapQueryParser {
         Regex("(?iu)\\bwhere\\s+is\\b")
     )
 
+    private val mapAppOnlyPatterns = listOf(
+        Regex("(?iu)^\\s*(?:пожалуйста\\s+)?(?:открой(?:те)?|открыть)\\s+(?:мне\\s+)?карту(?:\\s*,?\\s*пожалуйста)?\\s*[.!?]*$"),
+        Regex("(?iu)^\\s*(?:пожалуйста\\s+)?(?:покажи(?:те)?|показать)\\s+карту(?:\\s*,?\\s*пожалуйста)?\\s*[.!?]*$"),
+        Regex("(?iu)^\\s*(?:please\\s+)?(?:open\\s+(?:the\\s+)?map|show\\s+map)\\s*[.!?]*$")
+    )
+
     private val leadingInstructionPatterns = listOf(
         Regex("(?iu)^\\s*(?:пожалуйста\\s+)?(?:покажи(?:те)?|показать)\\s+(?:мне\\s+)?(?:на\\s+карте\\s+)?"),
         Regex("(?iu)^\\s*(?:пожалуйста\\s+)?(?:открой(?:те)?|открыть)\\s+(?:мне\\s+)?карту\\s*"),
@@ -49,6 +55,9 @@ internal object MapQueryParser {
         val normalized = message.replace('ё', 'е')
         return mapIntentPatterns.any { it.containsMatchIn(normalized) }
     }
+
+    fun isOpenMapAppRequest(message: String): Boolean =
+        mapAppOnlyPatterns.any { it.matches(message) }
 
     /**
      * Returns only the destination/search phrase, preserving its original
