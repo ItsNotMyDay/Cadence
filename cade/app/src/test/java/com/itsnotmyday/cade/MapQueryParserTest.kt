@@ -38,6 +38,12 @@ class MapQueryParserTest {
     }
 
     @Test
+    fun extractsEnglishMapQuery() {
+        assertEquals("Central Park", MapQueryParser.extractQuery("Show Central Park on the map"))
+        assertEquals("Eiffel Tower", MapQueryParser.extractQuery("Where is Eiffel Tower?"))
+    }
+
+    @Test
     fun detectsMapIntentButNotCurrentLocationQuestion() {
         assertTrue(MapQueryParser.isMapIntent("Где находится музей?"))
         assertTrue(MapQueryParser.isMapIntent("Покажи на карте музей"))
@@ -45,7 +51,9 @@ class MapQueryParserTest {
     }
 
     @Test
-    fun returnsNullWhenNoDestinationWasProvided() {
+    fun opensMapAppWithoutInventingADestination() {
+        assertTrue(MapQueryParser.isOpenMapAppRequest("Открой карту"))
         assertEquals(null, MapQueryParser.extractQuery("Открой карту"))
+        assertFalse(MapQueryParser.isOpenMapAppRequest("Открой карту и найди кафе"))
     }
 }
