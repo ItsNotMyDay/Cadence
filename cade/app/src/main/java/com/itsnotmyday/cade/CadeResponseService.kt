@@ -156,7 +156,6 @@ class CadeResponseService : Service() {
             .putString(KEY_DISPLAY_MESSAGES, request.optJSONArray("display_messages")?.toString() ?: "[]")
             .apply()
 
-        val appPrefs = getSharedPreferences("cade", Context.MODE_PRIVATE)
         val localPrefs = getSharedPreferences(LocalModelStore.PREFS_NAME, Context.MODE_PRIVATE)
         val localRouterEnabled = localPrefs.getBoolean(LocalModelStore.KEY_ENABLED, false)
         val latestUserText = history.lastOrNull { it.role == "user" }
