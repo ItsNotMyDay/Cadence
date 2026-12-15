@@ -86,6 +86,28 @@ class CalendarCommandParserTest {
     }
 
     @Test
+    fun doesNotTreatHowToQuestionsOrNegatedCommandsAsCreation() {
+        assertFalse(CalendarCommandParser.isCreateIntent("Как добавить встречу в календарь завтра?"))
+        assertFalse(CalendarCommandParser.isCreateIntent("Can I add a meeting to my calendar tomorrow?"))
+        assertFalse(CalendarCommandParser.isCreateIntent("Не добавь встречу завтра"))
+    }
+
+    @Test
+    fun refusesConflictingDateAndTimeMentions() {
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра в пятницу в 15:00", now))
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра в 15:00 и 16:00", now))
+    }
+
+    @Test
+    fun supportsWriteMeetingVerb() {
+        val draft = CalendarCommandParser.parse("Запиши встречу с Аней завтра в 15:00", now)
+        assertNotNull(draft)
+        assertEquals("Встреча с Аней", draft?.title)
+        assertEquals(LocalDate.of(2026, 12, 16), draft?.date)
+        assertEquals(LocalTime.of(15, 0), draft?.time)
+    }
+
+    @Test
     fun refusesRecurringEventsThatTheNativeCalendarToolCannotRepresent() {
         assertNull(CalendarCommandParser.parse("Запланируй встречу с врачом каждый понедельник в 10:00", now))
     }
