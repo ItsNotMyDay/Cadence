@@ -336,6 +336,7 @@ internal object CalendarCommandParser {
         val amPm = standaloneAmPmTime.find(message)
         val match = explicit ?: amPm ?: clockTime.find(message) ?: return ParsedTime(null)
         val hour = match.groupValues[1].toIntOrNull() ?: return ParsedTime(null, ambiguous = true)
+        val hasExplicitMinutes = amPm == null && match.groupValues[2].isNotBlank()
         val minute = if (amPm != null) 0 else {
             match.groupValues[2].takeIf { it.isNotBlank() }?.toIntOrNull() ?: 0
         }
@@ -346,7 +347,7 @@ internal object CalendarCommandParser {
         }
         if (hour !in 0..23 || minute !in 0..59) return ParsedTime(null, ambiguous = true)
 
-        if (suffix.isBlank() && hour in 1..12) {
+        if (suffix.isBlank() && !hasExplicitMinutes && hour in 1..12) {
             return ParsedTime(null, match.range.first, match.range.last + 1, ambiguous = true)
         }
 
