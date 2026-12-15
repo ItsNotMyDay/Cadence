@@ -1,0 +1,98 @@
+package com.itsnotmyday.cade
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+
+class CalendarCommandParserTest {
+    private val now = LocalDateTime.of(2026, 12, 15, 12, 0)
+
+    @Test
+    fun parsesTomorrowMeetingWithExplicit24HourTime() {
+        val draft = CalendarCommandParser.parse("Добавь встречу с Аней завтра в 15:30", now)
+        assertNotNull(draft)
+        assertEquals("Встреча с Аней", draft?.title)
+        assertEquals(LocalDate.of(2026, 12, 16), draft?.date)
+        assertEquals(LocalTime.of(15, 30), draft?.time)
+    }
+
+    @Test
+    fun parsesAllDayEventFromNumericDate() {
+        val draft = CalendarCommandParser.parse(
+            "Добавь в календарь День рождения мамы 20.12.2026",
+            now
+        )
+        assertNotNull(draft)
+        assertEquals("День рождения мамы", draft?.title)
+        assertEquals(LocalDate.of(2026, 12, 20), draft?.date)
+        assertNull(draft?.time)
+        assertTrue(draft?.toToolArguments()?.optBoolean("all_day") == true)
+        assertFalse(draft?.toToolArguments()?.has("start_epoch_ms") == true)
+    }
+
+    @Test
+    fun parsesRussianMonthAndAfternoonTime() {
+        val draft = CalendarCommandParser.parse(
+            "Запланируй звонок клиенту 18 декабря 2026 в 3 часа дня",
+            now
+        )
+        assertNotNull(draft)
+        assertEquals("Звонок клиенту", draft?.title)
+        assertEquals(LocalDate.of(2026, 12, 18), draft?.date)
+        assertEquals(LocalTime.of(15, 0), draft?.time)
+    }
+
+    @Test
+    fun parsesNextWeekday() {
+        val draft = CalendarCommandParser.parse("Назначь встречу с врачом в следующую пятницу в 10:00", now)
+        assertNotNull(draft)
+        assertEquals(LocalDate.of(2026, 12, 25), draft?.date)
+        assertEquals(LocalTime.of(10, 0), draft?.time)
+    }
+
+    @Test
+    fun parsesRelativeWeekdayAsUpcomingDay() {
+        val draft = CalendarCommandParser.parse("Запланируй звонок клиенту в пятницу в 15:00", now)
+        assertNotNull(draft)
+        assertEquals(LocalDate.of(2026, 12, 18), draft?.date)
+    }
+
+    @Test
+    fun refusesAmbiguousClockTime() {
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра в 9", now))
+    }
+
+    @Test
+    fun refusesPastTimedEvent() {
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней сегодня в 09:00", now))
+    }
+
+    @Test
+    fun doesNotTreatCalendarQuestionsAsCreation() {
+        assertFalse(CalendarCommandParser.isCreateIntent("Какие у меня встречи завтра?"))
+        assertNull(CalendarCommandParser.parse("Какие у меня встречи завтра?", now))
+        assertFalse(CalendarCommandParser.isCreateIntent("Создай заметку о встрече завтра"))
+        assertNull(CalendarCommandParser.parse("Создай заметку о встрече завтра", now))
+    }
+
+    @Test
+    fun requiresAnExplicitDateAndEventTitle() {
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней", now))
+        assertNull(CalendarCommandParser.parse("Создай событие завтра", now))
+    }
+
+    @Test
+    fun supportsEnglishCreateCommand() {
+        val draft = CalendarCommandParser.parse("Add meeting with Alice tomorrow at 3 pm", now)
+        assertNotNull(draft)
+        assertEquals("Meeting with Alice", draft?.title)
+        assertEquals(LocalDate.of(2026, 12, 16), draft?.date)
+        assertEquals(LocalTime.of(15, 0), draft?.time)
+    }
+}
