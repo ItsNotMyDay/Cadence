@@ -34,13 +34,19 @@ object LocalModelStore {
         val file = modelFile(context)
         if (!file.isFile || file.length() < MIN_MODEL_BYTES) return "Модель не установлена"
         val mb = file.length() / (1024.0 * 1024.0)
-        val installedAt = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getLong(KEY_MODEL_INSTALLED_AT, 0L)
+        val modelPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val installedAt = modelPrefs.getLong(KEY_MODEL_INSTALLED_AT, 0L)
+        val modelName = modelPrefs.getString(KEY_MODEL_SOURCE, null)
+            ?.removePrefix("import:")
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('\\')
+            ?.takeIf { it.isNotBlank() }
+            ?: "Локальная модель"
         val date = if (installedAt > 0L) {
             java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
                 .format(java.util.Date(installedAt))
         } else "дата неизвестна"
-        return "Локальная модель установлена · %.0f МБ · %s".format(java.util.Locale.getDefault(), mb, date)
+        return "$modelName · %.0f МБ · %s".format(java.util.Locale.getDefault(), mb, date)
     }
 
     suspend fun importModel(context: Context, uri: Uri): File = withContext(Dispatchers.IO) {
