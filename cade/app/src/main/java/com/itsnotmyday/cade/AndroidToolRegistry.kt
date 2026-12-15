@@ -12,6 +12,21 @@ import android.database.Cursor
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import android.os.Handler
+import android.os.Looper
+import android.location.LocationManager
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.provider.Settings
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 import android.provider.CalendarContract
 import android.provider.AlarmClock
 import android.provider.ContactsContract
@@ -105,6 +120,40 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{} }"""))
         put(tool("share_text", "Перед передачей текста показать пользователю диалог подтверждения, затем открыть системное меню отправки.",
             """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"""))
+        put(tool("torch_on", "Включить фонарик смартфона через системный CameraManager. Не открывает камеру.",
+            """{"type":"object","properties":{} }"""))
+        put(tool("torch_off", "Выключить фонарик смартфона.",
+            """{"type":"object","properties":{} }"""))
+        put(tool("torch_status", "Проверить фактическое состояние фонарика.",
+            """{"type":"object","properties":{} }"""))
+        put(tool("get_volume", "Получить текущую и максимальную громкость выбранного аудиопотока. По умолчанию media.",
+            """{"type":"object","properties":{"stream":{"type":"string","enum":["media","ring","alarm","notification","system","voice_call"]}}}"""))
+        put(tool("set_volume", "Установить громкость выбранного аудиопотока в процентах от 0 до 100.",
+            """{"type":"object","properties":{"stream":{"type":"string","enum":["media","ring","alarm","notification","system","voice_call"]},"percent":{"type":"integer","minimum":0,"maximum":100}},"required":["percent"]}"""))
+        put(tool("adjust_volume", "Изменить громкость выбранного потока на несколько делений вверх или вниз.",
+            """{"type":"object","properties":{"stream":{"type":"string","enum":["media","ring","alarm","notification","system","voice_call"]},"direction":{"type":"string","enum":["up","down"]},"steps":{"type":"integer","minimum":1,"maximum":10}},"required":["direction"]}"""))
+        put(tool("get_brightness", "Получить текущую системную яркость экрана и режим автояркости.",
+            """{"type":"object","properties":{} }"""))
+        put(tool("set_brightness", "Установить системную яркость экрана в процентах. Для записи требуется специальный доступ «Изменение системных настроек».",
+            """{"type":"object","properties":{"percent":{"type":"integer","minimum":1,"maximum":100}},"required":["percent"]}"""))
+        put(tool("get_location", "Получить последнюю известную геопозицию телефона. Требуется разрешение на геолокацию; обязательно сообщай возраст и точность координат.",
+            """{"type":"object","properties":{} }"""))
+        put(tool("get_wifi_status", "Проверить тип текущего сетевого подключения и состояние Wi-Fi без чтения SSID.",
+            """{"type":"object","properties":{} }"""))
+        put(tool("open_wifi_panel", "Открыть системную панель Wi-Fi для подключения или включения сети. Android оставляет решение пользователю.",
+            """{"type":"object","properties":{} }"""))
+        put(tool("get_bluetooth_status", "Получить состояние Bluetooth-адаптера. На Android 12+ требуется разрешение «Устройства поблизости».",
+            """{"type":"object","properties":{} }"""))
+        put(tool("request_bluetooth_enable", "Попросить Android показать системное подтверждение включения Bluetooth. Не включает его скрытно.",
+            """{"type":"object","properties":{} }"""))
+        put(tool("get_device_info", "Получить несекретные сведения об устройстве: производитель, модель и версия Android.",
+            """{"type":"object","properties":{} }"""))
+        put(tool("get_storage_status", "Получить общий и свободный объём внутреннего хранилища устройства.",
+            """{"type":"object","properties":{} }"""))
+        put(tool("get_power_state", "Получить дополнительные характеристики батареи: температуру, напряжение, источник питания и режим энергосбережения.",
+            """{"type":"object","properties":{} }"""))
+        put(tool("open_map", "Открыть системное картографическое приложение с поиском места или координат.",
+            """{"type":"object","properties":{"query":{"type":"string","description":"Название места, адрес или координаты."}},"required":["query"]}"""))
     }
 
     private fun tool(name: String, description: String, parameters: String) = JSONObject()
@@ -202,6 +251,23 @@ object AndroidToolRegistry {
                 "open_app" -> openApp(context, args)
                 "open_camera" -> openCamera(context)
                 "share_text" -> shareText(context, args)
+                "torch_on" -> setTorch(context, true)
+                "torch_off" -> setTorch(context, false)
+                "torch_status" -> getTorchStatus(context)
+                "get_volume" -> getVolume(context, args)
+                "set_volume" -> setVolume(context, args)
+                "adjust_volume" -> adjustVolume(context, args)
+                "get_brightness" -> getBrightness(context)
+                "set_brightness" -> setBrightness(context, args)
+                "get_location" -> getLocation(context)
+                "get_wifi_status" -> getWifiStatus(context)
+                "open_wifi_panel" -> openWifiPanel(context)
+                "get_bluetooth_status" -> getBluetoothStatus(context)
+                "request_bluetooth_enable" -> requestBluetoothEnable(context)
+                "get_device_info" -> getDeviceInfo()
+                "get_storage_status" -> getStorageStatus(context)
+                "get_power_state" -> getPowerState(context)
+                "open_map" -> openMap(context, args)
                 else -> "Ошибка: неизвестный инструмент '$name'."
             }
         } catch (e: Exception) {
@@ -1073,6 +1139,268 @@ object AndroidToolRegistry {
             "${if (charging) "идёт зарядка" else "не заряжается"}; сеть: $connection."
     }
 
+    private fun findFlashCameraId(manager: CameraManager): String? {
+        val cameraIds = manager.cameraIdList
+        return cameraIds.firstOrNull { id ->
+            val characteristics = manager.getCameraCharacteristics(id)
+            characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                characteristics.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+        } ?: cameraIds.firstOrNull { id ->
+            manager.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        }
+    }
+
+    private fun setTorch(context: Context, enabled: Boolean): String {
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val cameraId = findFlashCameraId(manager)
+            ?: return "На этом смартфоне не найден управляемый светодиод вспышки."
+        manager.setTorchMode(cameraId, enabled)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("torch_last_requested_state", enabled).apply()
+        return if (enabled) "Фонарик включён." else "Фонарик выключен."
+    }
+
+    private fun getTorchStatus(context: Context): String {
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val cameraId = findFlashCameraId(manager)
+            ?: return "На этом смартфоне не найден управляемый светодиод вспышки."
+        var known = false
+        var enabled = false
+        val latch = CountDownLatch(1)
+        val callback = object : CameraManager.TorchCallback() {
+            override fun onTorchModeChanged(id: String, isEnabled: Boolean) {
+                if (id == cameraId) {
+                    enabled = isEnabled
+                    known = true
+                    latch.countDown()
+                }
+            }
+
+            override fun onTorchModeUnavailable(id: String) {
+                if (id == cameraId) latch.countDown()
+            }
+        }
+        manager.registerTorchCallback(callback, Handler(Looper.getMainLooper()))
+        try {
+            latch.await(700, TimeUnit.MILLISECONDS)
+        } finally {
+            manager.unregisterTorchCallback(callback)
+        }
+        return if (known) {
+            if (enabled) "Фонарик включён." else "Фонарик выключен."
+        } else {
+            "Состояние фонарика сейчас определить не удалось: вспышка может использоваться камерой."
+        }
+    }
+
+    private fun audioStream(stream: String): Int = when (stream.lowercase()) {
+        "ring" -> AudioManager.STREAM_RING
+        "alarm" -> AudioManager.STREAM_ALARM
+        "notification" -> AudioManager.STREAM_NOTIFICATION
+        "system" -> AudioManager.STREAM_SYSTEM
+        "voice_call" -> AudioManager.STREAM_VOICE_CALL
+        else -> AudioManager.STREAM_MUSIC
+    }
+
+    private fun audioStreamLabel(stream: String): String = when (stream.lowercase()) {
+        "ring" -> "звонок"
+        "alarm" -> "будильник"
+        "notification" -> "уведомления"
+        "system" -> "системные звуки"
+        "voice_call" -> "голосовой вызов"
+        else -> "мультимедиа"
+    }
+
+    private fun getVolume(context: Context, args: JSONObject): String {
+        val streamName = args.optString("stream", "media")
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val stream = audioStream(streamName)
+        val current = audio.getStreamVolume(stream)
+        val maximum = audio.getStreamMaxVolume(stream).coerceAtLeast(1)
+        val percent = (current * 100f / maximum).roundToInt()
+        return "Громкость «${audioStreamLabel(streamName)}»: $current из $maximum ($percent%)."
+    }
+
+    private fun setVolume(context: Context, args: JSONObject): String {
+        val streamName = args.optString("stream", "media")
+        val percent = args.getInt("percent")
+        require(percent in 0..100) { "Громкость должна быть от 0 до 100 процентов." }
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        require(!audio.isVolumeFixed) { "На устройстве установлена фиксированная громкость." }
+        val stream = audioStream(streamName)
+        val maximum = audio.getStreamMaxVolume(stream)
+        val level = (maximum * percent / 100f).roundToInt().coerceIn(0, maximum)
+        audio.setStreamVolume(stream, level, 0)
+        return "Громкость «${audioStreamLabel(streamName)}» установлена на ${audio.getStreamVolume(stream)} из $maximum."
+    }
+
+    private fun adjustVolume(context: Context, args: JSONObject): String {
+        val streamName = args.optString("stream", "media")
+        val direction = args.getString("direction")
+        require(direction == "up" || direction == "down") { "Направление должно быть up или down." }
+        val steps = args.optInt("steps", 1).coerceIn(1, 10)
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        require(!audio.isVolumeFixed) { "На устройстве установлена фиксированная громкость." }
+        val stream = audioStream(streamName)
+        repeat(steps) {
+            audio.adjustStreamVolume(
+                stream,
+                if (direction == "up") AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+                0
+            )
+        }
+        val maximum = audio.getStreamMaxVolume(stream)
+        val current = audio.getStreamVolume(stream)
+        return "Громкость «${audioStreamLabel(streamName)}»: $current из $maximum."
+    }
+
+    private fun getBrightness(context: Context): String {
+        val resolver = context.contentResolver
+        val value = Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS, -1)
+        val mode = Settings.System.getInt(
+            resolver, Settings.System.SCREEN_BRIGHTNESS_MODE,
+            Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+        )
+        val modeText = if (mode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC) "автояркость включена" else "ручная яркость"
+        val percent = if (value >= 0) (value * 100f / 255f).roundToInt() else -1
+        return if (percent >= 0) "Яркость экрана: $percent% ($value/255); $modeText."
+        else "Android не вернул текущее значение яркости."
+    }
+
+    private fun setBrightness(context: Context, args: JSONObject): String {
+        val percent = args.getInt("percent")
+        require(percent in 1..100) { "Яркость должна быть от 1 до 100 процентов." }
+        if (!Settings.System.canWrite(context)) {
+            return "Для изменения системной яркости нужен специальный доступ. Открой настройки Cade → «Разрешения и специальные доступы» → «Изменение системных настроек», разреши его и повтори команду. Можно открыть нужную страницу инструментом open_settings с section=brightness_permission."
+        }
+        val value = (percent * 255f / 100f).roundToInt().coerceIn(1, 255)
+        val changed = Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, value)
+        require(changed) { "Android не подтвердил изменение яркости." }
+        return "Яркость экрана установлена на $percent%."
+    }
+
+    private fun getLocation(context: Context): String {
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) {
+            return "Нет разрешения на геолокацию. Разреши Cade доступ к местоположению в системных настройках приложения и повтори запрос."
+        }
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val lastKnown = manager.getProviders(true).mapNotNull { provider ->
+            runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+        }.maxByOrNull { it.time } ?: return "Android пока не предоставил последнюю известную геопозицию. Включи геолокацию и попробуй снова."
+        val ageMinutes = ((System.currentTimeMillis() - lastKnown.time).coerceAtLeast(0L) / 60_000L)
+        val accuracy = if (lastKnown.hasAccuracy()) "точность около ${lastKnown.accuracy.roundToInt()} м" else "точность неизвестна"
+        val permissionLabel = if (fine) "точная геопозиция" else "приблизительная геопозиция"
+        return "Последняя известная геопозиция: ${lastKnown.latitude}, ${lastKnown.longitude}; $accuracy; возраст данных: $ageMinutes мин.; доступ: $permissionLabel. Это кэшированная позиция, не гарантированно текущая."
+    }
+
+    private fun getWifiStatus(context: Context): String {
+        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = connectivity.activeNetwork
+        val caps = network?.let { connectivity.getNetworkCapabilities(it) }
+        return when {
+            caps == null -> "Активного сетевого подключения нет."
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Сейчас телефон подключён через Wi-Fi."
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Сейчас используется мобильная сеть."
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Сейчас используется Ethernet."
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "Активно VPN-подключение; базовый транспорт не определён."
+            else -> "Сетевое подключение активно."
+        }
+    }
+
+    private fun openWifiPanel(context: Context): String {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Intent(Settings.Panel.ACTION_WIFI)
+        } else {
+            Intent(Settings.ACTION_WIFI_SETTINGS)
+        }
+        if (intent.resolveActivity(context.packageManager) == null) {
+            return "Системная панель Wi-Fi недоступна на этом устройстве."
+        }
+        launchExternalActivity(context, intent)
+        return "Открыл системную панель Wi-Fi. Подключение и переключение остаются под контролем пользователя."
+    }
+
+    private fun bluetoothAdapter(context: Context): BluetoothAdapter? {
+        val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        return manager.adapter
+    }
+
+    private fun bluetoothPermissionMissing(context: Context): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+
+    private fun getBluetoothStatus(context: Context): String {
+        if (bluetoothPermissionMissing(context)) {
+            return "Нет разрешения «Устройства поблизости» (BLUETOOTH_CONNECT). Разреши его в системных настройках Cade и повтори запрос."
+        }
+        val adapter = bluetoothAdapter(context) ?: return "На устройстве нет Bluetooth-адаптера."
+        return when (adapter.state) {
+            BluetoothAdapter.STATE_ON -> "Bluetooth включён."
+            BluetoothAdapter.STATE_OFF -> "Bluetooth выключен."
+            BluetoothAdapter.STATE_TURNING_ON -> "Bluetooth включается."
+            BluetoothAdapter.STATE_TURNING_OFF -> "Bluetooth выключается."
+            else -> "Состояние Bluetooth неизвестно."
+        }
+    }
+
+    private fun requestBluetoothEnable(context: Context): String {
+        if (bluetoothPermissionMissing(context)) {
+            return "Для запроса включения Bluetooth нужно разрешение «Устройства поблизости» (BLUETOOTH_CONNECT). Разреши его в системных настройках Cade и повтори команду."
+        }
+        val adapter = bluetoothAdapter(context) ?: return "На устройстве нет Bluetooth-адаптера."
+        if (adapter.isEnabled) return "Bluetooth уже включён."
+        val intent = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (intent.resolveActivity(context.packageManager) == null) return "Системный диалог включения Bluetooth недоступен."
+        launchExternalActivity(context, intent)
+        return "Передал Android запрос на включение Bluetooth. Подтверди его в системном диалоге."
+    }
+
+    private fun getDeviceInfo(): String =
+        "Устройство: ${Build.MANUFACTURER} ${Build.MODEL}; бренд: ${Build.BRAND}; Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})."
+
+    private fun getStorageStatus(context: Context): String {
+        val stat = StatFs(Environment.getDataDirectory().absolutePath)
+        val total = stat.totalBytes
+        val available = stat.availableBytes
+        val used = (total - available).coerceAtLeast(0L)
+        fun format(bytes: Long): String {
+            val gib = bytes / (1024.0 * 1024.0 * 1024.0)
+            return String.format(java.util.Locale.US, "%.1f ГБ", gib)
+        }
+        return "Внутреннее хранилище: свободно ${format(available)} из ${format(total)}; занято ${format(used)}."
+    }
+
+    private fun getPowerState(context: Context): String {
+        val batteryIntent = context.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ?: return "Системные характеристики батареи сейчас недоступны."
+        val temperature = batteryIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)
+        val voltage = batteryIntent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)
+        val plugged = batteryIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        val powerSave = (context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode
+        val plugText = when (plugged) {
+            BatteryManager.BATTERY_PLUGGED_AC -> "сетевой адаптер"
+            BatteryManager.BATTERY_PLUGGED_USB -> "USB"
+            BatteryManager.BATTERY_PLUGGED_WIRELESS -> "беспроводная зарядка"
+            else -> "не подключён"
+        }
+        val parts = mutableListOf("питание: $plugText", "энергосбережение: ${if (powerSave) "включено" else "выключено"}")
+        if (temperature >= 0) parts += "температура батареи: ${"%.1f".format(java.util.Locale.US, temperature / 10f)} °C"
+        if (voltage > 0) parts += "напряжение: ${voltage} мВ"
+        return parts.joinToString("; ") + "."
+    }
+
+    private fun openMap(context: Context, args: JSONObject): String {
+        val query = args.getString("query").trim()
+        require(query.isNotBlank()) { "Укажи название места, адрес или координаты." }
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(query)}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (intent.resolveActivity(context.packageManager) == null) return "На устройстве не найдено картографическое приложение."
+        launchExternalActivity(context, intent)
+        return "Открыл карту по запросу: $query."
+    }
+
     private fun searchWeb(context: Context, args: JSONObject): String {
         val query = args.getString("query").trim()
         require(query.isNotBlank()) { "Поисковый запрос пуст." }
@@ -1103,10 +1431,15 @@ object AndroidToolRegistry {
             "sound" -> android.provider.Settings.ACTION_SOUND_SETTINGS
             "date_time" -> android.provider.Settings.ACTION_DATE_SETTINGS
             "apps" -> android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS
+            "permissions" -> android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+            "brightness_permission" -> android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS
             "general" -> android.provider.Settings.ACTION_SETTINGS
             else -> throw IllegalArgumentException("Неизвестный раздел настроек.")
         }
-        launchExternalActivity(context, Intent(action))
+        val settingsIntent = if (section == "permissions" || section == "brightness_permission") {
+            Intent(action, Uri.parse("package:${context.packageName}"))
+        } else Intent(action)
+        launchExternalActivity(context, settingsIntent)
         return "Открыл раздел системных настроек: $section."
     }
 
