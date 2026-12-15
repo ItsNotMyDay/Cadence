@@ -74,6 +74,17 @@ internal object CalendarCommandParser {
         "(?iu)\\b(?:утром|вечером|дн[её]м|ночью|в\\s+обед|после\\s+обеда|" +
             "in\\s+the\\s+morning|in\\s+the\\s+evening|in\\s+the\\s+afternoon|at\\s+night|at\\s+lunch)\\b"
     )
+    private val unsupportedRecurrence = Regex(
+        "(?iu)\\b(?:кажд(?:ый|ую|ое|ые|ого|ой|ом)|ежедневно|еженедельно|ежемесячно|ежегодно|" +
+            "раз\\s+в\\s+(?:день|неделю|месяц)|повторяющ[а-яё]*|every|daily|weekly|monthly|yearly|repeat)\\b"
+    )
+    private val unsupportedDuration = Regex(
+        "(?iu)\\bна\\s+(?:полчаса|полтора\\s+часа|(?:\\d+|один|два|три|четыре)\\s+час(?:а|ов)?|" +
+            "(?:\\d+|пять|десять|пятнадцать|тридцать)\\s+минут[а-яё]*)\\b"
+    )
+    private val unsupportedTimeRange = Regex(
+        "(?iu)\\b(?:с|from)\\s*\\d{1,2}(?::\\d{2})?\\s+(?:до|to)\\s*\\d{1,2}(?::\\d{2})?\\b"
+    )
 
     private val leadingCommand = Regex(
         "(?iu)^\\s*(?:пожалуйста\\s+)?(?:добавь(?:те)?|добавить|создай(?:те)?|создать|" +
@@ -113,6 +124,10 @@ internal object CalendarCommandParser {
         now: LocalDateTime = LocalDateTime.now()
     ): CalendarEventDraft? {
         if (!isCreateIntent(message)) return null
+        if (unsupportedRecurrence.containsMatchIn(message) ||
+            unsupportedDuration.containsMatchIn(message) ||
+            unsupportedTimeRange.containsMatchIn(message)
+        ) return null
 
         val parsedDate = parseDate(message, now.toLocalDate()) ?: return null
         var remainder = message.removeRange(parsedDate.start, parsedDate.end)
