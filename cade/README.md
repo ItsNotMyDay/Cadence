@@ -1,6 +1,6 @@
 # Cade — Android AI Assistant
 
-Standalone Android client for Cade Gateway, which forwards authenticated requests to the LLM service running on the PC.
+Standalone native Android assistant for Cade. It routes supported device actions locally and sends other requests through Cade Gateway to an LLM running on the user's computer. The phone can reach Gateway over any configured network path, including a mesh VPN or a local network.
 
 ## Current features
 - Native Compose chat, model discovery and streaming chat completions.
@@ -52,10 +52,21 @@ Enable one or both wake modes in Settings. Android asks for microphone and notif
 
 The wake listener uses the device's configured Android speech recognition provider, not a dedicated low-power on-device hotword engine. Availability, offline recognition, battery use, and lock-screen reliability depend on the device and provider. Some manufacturers may stop background services unless battery optimization is disabled for Cade. A notification tap is required to bring the app to the foreground; Android may prevent apps from opening activities directly from the background.
 
-## Run
-Open this `cade/` directory in Android Studio (JDK 17, Android SDK 36). Configure the API base URL as `http://<pc-lan-ip>:8765/v1`, for example `http://192.168.1.25:8765/v1`. Keep the phone and PC on the same private Wi-Fi/LAN network. The endpoint must expose `GET /models` and `POST /chat/completions`.
+## Network connection
 
-Gateway requires its API token. Use it only on a trusted private network; do not expose Gateway or Strata ports to the public internet.
+Gateway starts on `0.0.0.0:8765`, so it listens on all IPv4 network interfaces of the computer. This is the server bind address; it is **not** the address to enter in Cade.
+
+In Settings → Подключение к ЛЛМ, enter the computer's actual IP address reachable from the phone. It may be the computer's VPN address (Tailscale, NetBird or another mesh VPN), its LAN/Wi-Fi address, or another routed address:
+
+```text
+http://<computer-ip>:8765/v1
+```
+
+Do not enter `0.0.0.0`. The endpoint must expose `GET /models` and `POST /chat/completions`. Use the Gateway Bearer token from the PC's `.env` file.
+
+Restrict inbound port 8765 in the computer's firewall to the phone's VPN/LAN address or a trusted subnet. Gateway forwards requests to the LLM API on the same computer; the phone never connects directly to the LLM runtime. Plain HTTP does not encrypt traffic, so use a trusted network/VPN or configure HTTPS. Do not expose Gateway or Strata ports to the public internet.
+
+For Windows setup and firewall examples, see [Cade Gateway](../cade-gateway/README.md).
 
 
 ## Подтверждение действий
