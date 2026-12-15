@@ -18,6 +18,7 @@ class CalendarCommandParserTest {
         assertEquals("Встреча с Аней", draft?.title)
         assertEquals(LocalDate.of(2026, 12, 16), draft?.date)
         assertEquals(LocalTime.of(15, 30), draft?.time)
+        assertEquals("2026-12-16T15:30:00", draft?.modelDateTime())
     }
 
     @Test
@@ -63,6 +64,11 @@ class CalendarCommandParserTest {
     @Test
     fun refusesAmbiguousClockTime() {
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра в 9", now))
+    }
+
+    @Test
+    fun refusesVagueTimeOfDayInsteadOfCreatingAnAllDayEvent() {
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра вечером", now))
     }
 
     @Test
