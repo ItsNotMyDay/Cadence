@@ -3,6 +3,7 @@ package com.itsnotmyday.cade
 import android.content.Context
 import android.app.ActivityManager
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
@@ -29,6 +30,7 @@ import java.io.File
  */
 object LiteRtFunctionGemmaRouter : LocalIntentRouter {
     private const val MAX_ROUTE_TOKENS = 128
+    private const val MAX_LOCAL_TOOL_ROUNDS = 5
     private val mutex = Mutex()
 
     @Volatile private var appContext: Context? = null
@@ -48,6 +50,8 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
     suspend fun generateText(
         history: List<CadeChatTurn>,
         onStatus: (String) -> Unit,
+        onToolCall: (String) -> Unit,
+        confirmAction: suspend (String) -> Boolean,
         onDelta: suspend (String) -> Unit
     ): String = mutex.withLock {
         val context = appContext ?: error("Локальная модель не настроена.")
@@ -76,12 +80,34 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
             .filterNot {
                 it.startsWith("Ты Cade — помощник с доступом к инструментам Android на этом телефоне.")
             }
+
+        // Include recent user turns so short follow-ups such as "удали её" still
+        // receive the organizer/communication tools relevant to their context.
+        val skillContext = history.take(latestUserIndex + 1)
+            .filter { it.role == "user" }
+            .mapNotNull { it.content as? String }
+            .takeLast(3)
+            .joinToString("\n")
+        val enabledSkills = LocalSkillCatalog.selectCandidateSkills(skillContext)
+        val allowedToolNames = LocalSkillCatalog.toolNamesFor(enabledSkills)
+        val localTools = buildLocalChatToolProviders(enabledSkills)
+
         val systemPrompt = buildString {
             append("Ты Cade — локальный ИИ-помощник, работающий непосредственно на Android-телефоне. ")
             append("Отвечай на русском языке, если пользователь не попросил другой язык. ")
-            append("Ты можешь отвечать на вопросы и работать с текстом, но в этом режиме у тебя нет доступа к Android-инструментам, ")
-            append("звонкам, календарю, будильникам и системным настройкам. Не утверждай, что выполнил такие действия. ")
-            append("Если пользователь просит выполнить действие на телефоне, честно объясни ограничение локального текстового режима. ")
+            append("Для действий и получения сведений с телефона ОБЯЗАТЕЛЬНО используй подходящий Android-инструмент, если он доступен. ")
+            append("Не говори, что действие выполнено, пока инструмент не вернул успешный результат. ")
+            append("Используй только зарегистрированные инструменты; не выдумывай их названия, аргументы, ID заметок, задач, напоминаний или событий. ")
+            append("Для звонка человеку используй call_contact; для поиска телефона в адресной книге — search_contacts. ")
+            append("Для создания события календаря используй create_calendar_event с date в формате YYYY-MM-DD. ")
+            append("Если время не указано, передай all_day=true и не выдумывай время; если время указано, передай start_epoch_ms. ")
+            append("Для просмотра событий сначала используй list_calendar_events или search_calendar_events. ")
+            append("Для изменения или удаления сначала найди запись и используй настоящий ID из результата. ")
+            append("Для повторяющегося события передавай instance_begin_epoch_ms и instance_end_epoch_ms именно из результата поиска. ")
+            append("При неоднозначности задай уточняющий вопрос, а не угадывай. ")
+            append("Если действие требует разрешения или подтверждения, дождись результата приложения и сообщи его пользователю. ")
+            append("В этом режиме все вычисления выполняются локально; не пытайся обращаться к Cade Gateway. ")
+            append("Если подходящего локального инструмента нет, честно объясни ограничение и не утверждай, что выполнил действие. ")
             append("Текущая дата и время телефона: ")
             append(java.text.SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm:ss", java.util.Locale("ru")).format(java.util.Date()))
             append("; часовой пояс: ")
@@ -97,27 +123,67 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
                 ConversationConfig(
                     systemInstruction = Contents.of(systemPrompt),
                     initialMessages = previousMessages,
+                    tools = localTools,
+                    // Cade executes every function itself after permission and confirmation checks.
+                    automaticToolCalling = false,
                     samplerConfig = SamplerConfig(topK = 40, topP = 0.9, temperature = 0.7),
                     maxOutputToken = 1024
                 )
             )
         }
 
-        val answer = StringBuilder()
+        val executedActions = mutableSetOf<String>()
+        var nextMessage = Message.user(userMessage)
         try {
-            onStatus("Генерирую ответ на телефоне…")
-            withContext(Dispatchers.IO) {
-                conversation.sendMessageAsync(userMessage).collect { chunk ->
-                    val delta = chunk.toString()
-                    if (delta.isNotEmpty()) {
-                        answer.append(delta)
-                        onDelta(delta)
-                    }
+            // One model turn may request tools; tool results are returned to the
+            // model as a tool message so it can reason and produce the final reply.
+            repeat(MAX_LOCAL_TOOL_ROUNDS + 1) { round ->
+                onStatus(if (round == 0) "Локальная модель анализирует запрос…" else "Локальная модель обрабатывает результаты инструментов…")
+                val modelReply = withContext(Dispatchers.IO) {
+                    conversation.sendMessage(nextMessage)
                 }
+                if (modelReply.toolCalls.isEmpty()) {
+                    val finalText = modelReply.contents.toString().trim()
+                    if (finalText.isBlank()) error("Локальная модель вернула пустой ответ.")
+                    onDelta(finalText)
+                    return@withLock finalText
+                }
+
+                if (round >= MAX_LOCAL_TOOL_ROUNDS) {
+                    error("Локальная модель превысила лимит последовательных вызовов инструментов.")
+                }
+
+                val toolResponses = mutableListOf<Content>()
+                for (call in modelReply.toolCalls) {
+                    val arguments = JSONObject(call.arguments)
+                    val actionKey = call.name + ":" + arguments.toString()
+                    val result = when {
+                        call.name !in allowedToolNames || !LocalSkillCatalog.isAndroidTool(call.name) ->
+                            "Инструмент «${call.name}» не разрешён в текущем запросе. Используй только доступные инструменты."
+                        !executedActions.add(actionKey) ->
+                            "Этот же вызов инструмента уже был выполнен в рамках текущего сообщения. Не повторяй его."
+                        else -> {
+                            onToolCall(call.name)
+                            try {
+                                LocalActionExecutor.execute(
+                                    context = context,
+                                    toolName = call.name,
+                                    arguments = arguments,
+                                    confirmAction = confirmAction
+                                )
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Throwable) {
+                                "Не удалось выполнить инструмент: ${error.message ?: error.javaClass.simpleName}"
+                            }
+                        }
+                    }
+                    toolResponses += Content.ToolResponse(call.name, result)
+                }
+
+                nextMessage = Message.tool(Contents.of(toolResponses))
             }
-            answer.toString().also {
-                if (it.isBlank()) error("Локальная модель вернула пустой ответ.")
-            }
+            error("Локальная модель не завершила ответ.")
         } finally {
             withContext(Dispatchers.IO) { conversation.close() }
         }
@@ -348,6 +414,37 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
             }
         }
         return engine ?: error("LiteRT-LM did not initialize the FunctionGemma engine.")
+    }
+
+    /**
+     * Build the full native tool schemas for the skills detected in the recent
+     * request context. Unlike the FunctionGemma adapter below, this keeps Cade's
+     * own function names and argument schemas unchanged.
+     */
+    private fun buildLocalChatToolProviders(skillIds: Set<String>): List<com.google.ai.edge.litertlm.ToolProvider> {
+        if (skillIds.isEmpty()) return emptyList()
+        val definitions = LocalSkillCatalog.definitionsForSkills(
+            skillIds = skillIds,
+            includeGatewayHandoff = false
+        )
+        return (0 until definitions.length()).mapNotNull { index ->
+            val function = definitions.optJSONObject(index)?.optJSONObject("function") ?: return@mapNotNull null
+            val name = function.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val description = functionDescription(
+                name = name,
+                description = function.optString("description"),
+                // Keep parameter descriptions: they often contain crucial date,
+                // permission and safety requirements for a tool's arguments.
+                parameters = JSONObject((function.optJSONObject("parameters") ?: JSONObject().put("type", "object")).toString())
+            )
+            val provider = object : OpenApiTool {
+                override fun getToolDescriptionJsonString(): String = description.toString()
+
+                override fun execute(paramsJsonString: String): String =
+                    """{"error":"Automatic tool execution is disabled. Cade must execute tools through LocalActionExecutor."}"""
+            }
+            tool(provider)
+        }
     }
 
     private fun buildToolProviders(toolNames: Set<String>): List<com.google.ai.edge.litertlm.ToolProvider> {

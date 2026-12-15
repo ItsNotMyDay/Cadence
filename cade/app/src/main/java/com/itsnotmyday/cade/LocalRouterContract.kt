@@ -137,9 +137,9 @@ object LocalRouterContract {
 }
 
 /**
- * Shared executor used by both the existing Gateway tool loop and the future
- * local FunctionGemma loop. All Android permission checks, confirmations and
- * actual system calls remain in the native application.
+ * Shared executor for model-requested Android actions. The model never calls
+ * Android APIs directly: permissions, confirmations and system calls remain
+ * inside this native Kotlin layer for both local and Gateway-backed chats.
  */
 object LocalActionExecutor {
     suspend fun execute(

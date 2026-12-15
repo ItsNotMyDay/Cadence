@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Curated groups of native actions. FunctionGemma should receive only the
+ * Curated groups of native actions. Local models receive only the
  * skills relevant to the current request, rather than all Android tools.
  */
 data class LocalSkill(
@@ -79,8 +79,8 @@ object LocalSkillCatalog {
 
     /**
      * Lightweight candidate filtering before inference. It does not choose an
-     * action; FunctionGemma still selects the exact function and arguments.
-     * Unknown or conversational requests are handed to the Gateway directly.
+     * action; the active local model selects the exact function and arguments.
+     * Unknown or conversational requests remain ordinary local text generation.
      */
     fun selectCandidateSkills(userMessage: String): Set<String> {
         // Cheap prefilter only; FunctionGemma still chooses the exact tool and arguments.
@@ -96,6 +96,7 @@ object LocalSkillCatalog {
 
         if (listOf(
                 "позвон", "набери", "вызови", "контакт", "номер телефон", "найди номер",
+                "покажи телефон", "телефон у", "номер у", "какой номер у", "найди телефон",
                 "поделись", "отправь текст", "передай текст"
             ).any { it in text }) selected += "communication"
 
@@ -105,15 +106,27 @@ object LocalSkillCatalog {
                 "потише", "погромче", "приглуш", "убавь звук", "прибавь звук",
                 "беззвуч", "виброрежим", "режим вибрации", "wi-fi", "wifi",
                 "вайфай", "вай-фай", "блютуз", "bluetooth", "настройк wifi",
-                "панель wi-fi"
+                "панель wi-fi", "открой настройки", "открой настройку", "системные настройки",
+                "настройки телефона", "настройки android", "разрешения", "режим энергосбережения"
             ).any { it in text }) selected += "device_control"
 
         if (MapQueryParser.isMapIntent(text) || listOf(
                 "где я", "мое местополож", "местонахожд", "геопозиц", "координат",
-                "найди меня", "где находится телефон", "навигац", "куда идти", "путь до"
+                "найди меня", "где находится телефон", "навигац", "куда идти", "путь до",
+                "погода", "новости", "найди в интернете", "поищи в интернете", "поиск в интернете",
+                "открой сайт", "найди сайт"
             ).any { it in text }) selected += "navigation"
 
-        if (listOf(
+        val asksDeviceStatus = listOf(
+            "какой", "какая", "какие", "сколько", "проверь", "проверить", "статус",
+            "состояние", "текущ", "горит", "включен ли", "включена ли", "выключен ли",
+            "работает ли", "уровень"
+        ).any { it in text }
+        val asksControlStatus = asksDeviceStatus && listOf(
+            "фонар", "вспышк", "wi-fi", "wifi", "вайфай", "вай-фай",
+            "блютуз", "bluetooth", "громк", "звук", "яркост", "экран"
+        ).any { it in text }
+        if (asksControlStatus || listOf(
                 "батар", "заряд", "аккумулятор", "свободной памяти", "памяти осталось",
                 "свободно места", "сколько места", "хранилищ", "сколько памяти",
                 "какой телефон", "модель телефона", "версия android", "энергосбереж",
@@ -121,10 +134,14 @@ object LocalSkillCatalog {
                 "какая громкость", "какая яркость", "сколько заряда"
             ).any { it in text }) selected += "device_status"
 
-        if (listOf(
+        val isSystemSettingsRequest = listOf(
+            "настройк", "разрешен", "wi-fi", "wifi", "вайфай", "блютуз", "bluetooth",
+            "яркост", "громк", "режим вибрации", "энергосбереж"
+        ).any { it in text }
+        if (!isSystemSettingsRequest && listOf(
                 "открой", "запусти", "зайди в", "перейди в", "включи приложение",
                 "открой приложение", "открой youtube", "открой камеру",
-                "сделай фото", "список приложений", "найди приложение"
+                "сделай фото", "сфотограф", "список приложений", "найди приложение"
             ).any { it in text }) selected += "media"
 
         return selected
