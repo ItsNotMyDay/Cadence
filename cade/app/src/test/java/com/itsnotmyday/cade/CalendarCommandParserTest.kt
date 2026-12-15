@@ -1,6 +1,7 @@
 package com.itsnotmyday.cade
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -31,7 +32,6 @@ class CalendarCommandParserTest {
         assertEquals("День рождения мамы", draft?.title)
         assertEquals(LocalDate.of(2026, 12, 20), draft?.date)
         assertNull(draft?.time)
-        assertEquals(null, draft?.time)
     }
 
     @Test
