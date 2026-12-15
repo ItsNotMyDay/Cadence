@@ -64,7 +64,8 @@ Google also publishes a gated, task-fine-tuned Mobile Actions checkpoint in `lit
 - No model checkpoint is bundled or downloaded automatically.
 - The router currently processes the latest user message, not the full conversation context.
 - Candidate-skill and concrete-tool filtering are deterministic keyword prefilters; FunctionGemma selects arguments and confirms the tool call.
-- The Mobile Actions fine-tune is specialized for flashlight, Wi-Fi, map and calendar actions (plus contact creation/email sending, which Cade does not currently expose). Other Cade tools remain experimental until a Cade-specific dataset is trained.
+- The installed Mobile Actions fine-tune is only used for flashlight on/off, Wi-Fi settings, map search and calendar event creation. Google Mobile Actions also includes contact creation and email sending, but Cade does not expose those functions. Other Cade tools are handed to Gateway rather than sent to a model that was not trained for them.
+- Russian normalization is deterministic for flashlight and Wi-Fi. Map normalization removes common Russian navigation wording while preserving the destination. Calendar normalization is a prompt adapter, not a full Russian date parser; validate calendar calls on-device before relying on them.
 - CPU backend is the initial compatibility path. GPU/NPU delegate selection and device-specific benchmarking remain future work.
 - No dataset generation, SFT or LoRA is included in this stage.
 - A local runtime error falls back to Gateway rather than blocking normal chat.
