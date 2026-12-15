@@ -183,7 +183,7 @@ object LocalModelStore {
     suspend fun removeModel(context: Context) = withContext(Dispatchers.IO) {
         val directory = File(context.filesDir, DIRECTORY_NAME)
         directory.listFiles()?.forEach { it.delete() }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .remove(KEY_MODEL_INSTALLED_AT)
             .remove(KEY_MODEL_SOURCE)
             .apply()
@@ -212,7 +212,7 @@ object LocalModelStore {
             temp.copyTo(target, overwrite = true)
             temp.delete()
         }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putLong(KEY_MODEL_INSTALLED_AT, System.currentTimeMillis())
             .putString(KEY_MODEL_SOURCE, source)
             .apply()
