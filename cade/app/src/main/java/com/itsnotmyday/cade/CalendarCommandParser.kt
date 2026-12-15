@@ -42,7 +42,7 @@ internal data class CalendarEventDraft(
  */
 internal object CalendarCommandParser {
     private val createVerb = Regex(
-        "(?iu)\\b(?:добавь(?:те)?|добавить|создай(?:те)?|создать|запланируй(?:те)?|запланировать|" +
+        "(?iu)\\b(?:добавь(?:те)?|добавить|создай(?:те)?|создать|запланируй(?:те)?|запланировать|запиши(?:те)?|записать|" +
             "назначь(?:те)?|назначить|поставь(?:те)?|поставить|внеси(?:те)?|внести|" +
             "schedule|create|add|book)\\b"
     )
@@ -103,7 +103,7 @@ internal object CalendarCommandParser {
 
     private val leadingCommand = Regex(
         "(?iu)^\\s*(?:пожалуйста\\s+)?(?:добавь(?:те)?|добавить|создай(?:те)?|создать|" +
-            "запланируй(?:те)?|запланировать|назначь(?:те)?|назначить|поставь(?:те)?|" +
+            "запланируй(?:те)?|запланировать|запиши(?:те)?|записать|назначь(?:те)?|назначить|поставь(?:те)?|" +
             "поставить|внеси(?:те)?|внести|schedule|create|add|book)\\s+(?:мне\\s+)?"
     )
     private val calendarFiller = Regex("(?iu)\\b(?:в\\s+)?календар[ьяею]\\b")
@@ -112,13 +112,13 @@ internal object CalendarCommandParser {
     private val whitespace = Regex("\\s+")
 
     private val eventAfterCreateCommand = Regex(
-        "(?iu)\\b(?:добавь(?:те)?|добавить|создай(?:те)?|создать|запланируй(?:те)?|запланировать|" +
+        "(?iu)\\b(?:добавь(?:те)?|добавить|создай(?:те)?|создать|запланируй(?:те)?|запланировать|запиши(?:те)?|записать|" +
             "назначь(?:те)?|назначить|поставь(?:те)?|поставить|внеси(?:те)?|внести|schedule|create|add|book)\\s+" +
             "(?:(?:мне|пожалуйста)\\s+)*(?:(?:в\\s+)?календар[ьяею]\\s+)?" +
             "(?:событи[еяию]|встреч[уаеи]|мероприяти[еяюи]|совещани[еяею]|звонок|при[её]м|визит|appointment|meeting|event)\\b"
     )
     private val addToCalendarCommand = Regex(
-        "(?iu)\\b(?:добавь(?:те)?|добавить|создай(?:те)?|создать|запланируй(?:те)?|запланировать|" +
+        "(?iu)\\b(?:добавь(?:те)?|добавить|создай(?:те)?|создать|запланируй(?:те)?|запланировать|запиши(?:те)?|записать|" +
             "назначь(?:те)?|назначить|поставь(?:те)?|поставить|внеси(?:те)?|внести|schedule|create|add|book)\\b" +
             ".{0,80}\\b(?:в\\s+календар[ьяею]|to\\s+(?:my\\s+)?calendar)\\b"
     )
@@ -126,10 +126,23 @@ internal object CalendarCommandParser {
         "(?iu)\\b(?:добавь(?:те)?|добавить|создай(?:те)?|создать)\\s+(?:мне\\s+)?" +
             "(?:заметк[а-яё]*|задач[а-яё]*|записк[а-яё]*|список)\\b"
     )
+    private val informationalCreateQuestion = Regex(
+        "(?iu)^\\s*(?:как\\s+(?:мне\\s+)?(?:добавить|создать|запланировать|назначить|записать)|" +
+            "how\\s+to\\s+(?:add|create|schedule)|can\\s+i\\s+(?:add|create|schedule)|" +
+            "можно\\s+ли\\s+(?:добавить|создать|запланировать|назначить|записать)|" +
+            "могу\\s+ли\\s+я\\s+(?:добавить|создать|запланировать|назначить|записать))\\b"
+    )
+    private val negatedCreateCommand = Regex(
+        "(?iu)\\b(?:не|don't|do not)\\s+(?:добавь(?:те)?|создай(?:те)?|запланируй(?:те)?|" +
+            "назначь(?:те)?|поставь(?:те)?|внеси(?:те)?|запиши(?:те)?|add|create|schedule|book)\\b"
+    )
 
     fun isCreateIntent(message: String): Boolean {
         val normalized = message.replace('ё', 'е')
-        if (nonEventCreateCommand.containsMatchIn(normalized)) return false
+        if (nonEventCreateCommand.containsMatchIn(normalized) ||
+            informationalCreateQuestion.containsMatchIn(normalized) ||
+            negatedCreateCommand.containsMatchIn(normalized)
+        ) return false
         return eventAfterCreateCommand.containsMatchIn(normalized) ||
             (createVerb.containsMatchIn(normalized) && addToCalendarCommand.containsMatchIn(normalized))
     }
@@ -148,8 +161,10 @@ internal object CalendarCommandParser {
             unsupportedTimeWords.containsMatchIn(message)
         ) return null
 
+        if (hasMultipleDateMentions(message)) return null
         val parsedDate = parseDate(message, now.toLocalDate()) ?: return null
         var remainder = message.removeRange(parsedDate.start, parsedDate.end)
+        if (hasMultipleTimeMentions(remainder)) return null
 
         val parsedTime = parseTime(remainder) ?: return null
         if (parsedTime.ambiguous) return null
@@ -166,6 +181,28 @@ internal object CalendarCommandParser {
         if (scheduledAt != null && scheduledAt.isBefore(now)) return null
 
         return CalendarEventDraft(title, parsedDate.date, parsedTime.time)
+    }
+
+    private fun hasMultipleDateMentions(message: String): Boolean {
+        val patterns = listOf(isoDate, numericDate, monthDate, relativeDate, weekdayDate)
+        return patterns.sumOf { pattern -> pattern.findAll(message).count() } > 1
+    }
+
+    private fun hasMultipleTimeMentions(message: String): Boolean {
+        val ranges = listOf(explicitTime, clockTime, specialTime)
+            .flatMap { pattern -> pattern.findAll(message).map { it.range } }
+            .sortedBy { it.first }
+        var uniqueMentions = 0
+        var previousEnd = -1
+        for (range in ranges) {
+            if (range.first > previousEnd) {
+                uniqueMentions++
+                previousEnd = range.last
+            } else {
+                previousEnd = maxOf(previousEnd, range.last)
+            }
+        }
+        return uniqueMentions > 1
     }
 
     private data class ParsedDate(val date: LocalDate, val start: Int, val end: Int)
