@@ -85,6 +85,18 @@ class CalendarCommandParserTest {
     }
 
     @Test
+    fun refusesRecurringEventsThatTheNativeCalendarToolCannotRepresent() {
+        assertNull(CalendarCommandParser.parse("Запланируй встречу с врачом каждый понедельник в 10:00", now))
+    }
+
+    @Test
+    fun refusesUnsupportedDurationAndTimeRanges() {
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра на два часа", now))
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра с 15:00 до 16:30", now))
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра до 16:00", now))
+    }
+
+    @Test
     fun requiresAnExplicitDateAndEventTitle() {
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней", now))
         assertNull(CalendarCommandParser.parse("Создай событие завтра", now))
