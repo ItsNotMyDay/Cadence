@@ -1,0 +1,45 @@
+package com.itsnotmyday.cade
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LocalSkillCatalogTest {
+    @Test
+    fun contactRequestExposesCommunicationTools() {
+        val skills = LocalSkillCatalog.selectCandidateSkills("Позвони Анне")
+        assertTrue("communication" in skills)
+        assertTrue("call_contact" in LocalSkillCatalog.toolNamesFor(skills))
+        assertTrue("search_contacts" in LocalSkillCatalog.toolNamesFor(skills))
+    }
+
+    @Test
+    fun calendarRequestExposesOrganizerTools() {
+        val skills = LocalSkillCatalog.selectCandidateSkills("Создай событие на завтра")
+        assertTrue("organizer" in skills)
+        assertTrue("create_calendar_event" in LocalSkillCatalog.toolNamesFor(skills))
+        assertTrue("list_calendar_events" in LocalSkillCatalog.toolNamesFor(skills))
+    }
+
+    @Test
+    fun systemSettingsDoNotExposeGenericAppLaunchTools() {
+        val skills = LocalSkillCatalog.selectCandidateSkills("Открой настройки телефона")
+        assertEquals(setOf("device_control"), skills)
+        assertTrue("open_settings" in LocalSkillCatalog.toolNamesFor(skills))
+        assertTrue("open_app" !in LocalSkillCatalog.toolNamesFor(skills))
+    }
+
+    @Test
+    fun webSearchRequestExposesNavigationTools() {
+        val skills = LocalSkillCatalog.selectCandidateSkills("Поищи в интернете погоду в Амстердаме")
+        assertTrue("navigation" in skills)
+        assertTrue("search_web" in LocalSkillCatalog.toolNamesFor(skills))
+    }
+
+    @Test
+    fun appLaunchRequestExposesMediaTools() {
+        val skills = LocalSkillCatalog.selectCandidateSkills("Открой YouTube")
+        assertTrue("media" in skills)
+        assertTrue("open_app" in LocalSkillCatalog.toolNamesFor(skills))
+    }
+}
