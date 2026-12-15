@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Curated groups of native actions. FunctionGemma should receive only the
+ * Curated groups of native actions. Local models receive only the
  * skills relevant to the current request, rather than all Android tools.
  */
 data class LocalSkill(
@@ -96,6 +96,7 @@ object LocalSkillCatalog {
 
         if (listOf(
                 "позвон", "набери", "вызови", "контакт", "номер телефон", "найди номер",
+                "покажи телефон", "телефон у", "номер у", "какой номер у", "найди телефон",
                 "поделись", "отправь текст", "передай текст"
             ).any { it in text }) selected += "communication"
 
