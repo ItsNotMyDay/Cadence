@@ -1130,8 +1130,27 @@ private fun CadeApp(
                         Triple(Manifest.permission.READ_CALENDAR, "Чтение календаря", 7101),
                         Triple(Manifest.permission.WRITE_CALENDAR, "Запись в календарь", 7106),
                         Triple(Manifest.permission.CALL_PHONE, "Телефонные вызовы", 7105),
-                        Triple(Manifest.permission.RECORD_AUDIO, "Микрофон", 7104)
+                        Triple(Manifest.permission.RECORD_AUDIO, "Микрофон", 7104),
+                        Triple(Manifest.permission.ACCESS_FINE_LOCATION, "Геолокация", 7107),
+                        Triple(Manifest.permission.BLUETOOTH_CONNECT, "Устройства поблизости (Bluetooth)", 7108)
                     )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            val canWriteSettings = android.provider.Settings.System.canWrite(context)
+                            Text("Изменение системных настроек")
+                            Text(if (canWriteSettings) "Разрешено" else "Нужно специальное разрешение для управления яркостью",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (canWriteSettings) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = {
+                            if (!android.provider.Settings.System.canWrite(context)) {
+                                context.startActivity(Intent(
+                                    android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                    Uri.parse("package:${context.packageName}")
+                                ))
+                            }
+                        }) { Text(if (android.provider.Settings.System.canWrite(context)) "Готово" else "Разрешить") }
+                    }
                     permissionRows.forEach { (permission, label, requestCode) ->
                         val granted = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
                         Row(verticalAlignment = Alignment.CenterVertically) {
