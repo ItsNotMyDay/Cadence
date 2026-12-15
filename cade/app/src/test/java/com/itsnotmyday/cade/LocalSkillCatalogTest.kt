@@ -14,6 +14,13 @@ class LocalSkillCatalogTest {
     }
 
     @Test
+    fun contactLookupRequestExposesSearchTool() {
+        val skills = LocalSkillCatalog.selectCandidateSkills("Покажи телефон Марии")
+        assertTrue("communication" in skills)
+        assertTrue("search_contacts" in LocalSkillCatalog.toolNamesFor(skills))
+    }
+
+    @Test
     fun calendarRequestExposesOrganizerTools() {
         val skills = LocalSkillCatalog.selectCandidateSkills("Создай событие на завтра")
         assertTrue("organizer" in skills)
