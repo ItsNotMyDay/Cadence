@@ -4,8 +4,8 @@ package com.itsnotmyday.cade
  * Deterministic parsing for explicit map/navigation commands.
  *
  * The Mobile Actions FunctionGemma checkpoint is useful for selecting the
- * function, but a short Russian place query is more reliably extracted from
- * the original utterance than copied from unconstrained model output.
+ * function, but a short place query is more reliably extracted from the
+ * original utterance than copied from unconstrained model output.
  */
 internal object MapQueryParser {
     private val mapIntentPatterns = listOf(
@@ -15,7 +15,11 @@ internal object MapQueryParser {
         Regex("(?iu)\\bмаршрут\\b"),
         Regex("(?iu)\\bкак\\s+(?:добраться|доехать|проехать|пройти|попасть)\\b"),
         Regex("(?iu)\\bгде\\s+(?:находится|находятся|расположен|расположена|расположено|расположены)\\b"),
-        Regex("(?iu)\\bнайди(?:те)?\\s+ближайш[а-яё]*\\b")
+        Regex("(?iu)\\bнайди(?:те)?\\s+ближайш[а-яё]*\\b"),
+        Regex("(?iu)\\bshow(?:\\s+me)?\\s+on\\s+(?:the\\s+)?map\\b"),
+        Regex("(?iu)\\bopen\\s+(?:the\\s+)?map\\b"),
+        Regex("(?iu)\\bdirections\\s+to\\b"),
+        Regex("(?iu)\\bwhere\\s+is\\b")
     )
 
     private val leadingInstructionPatterns = listOf(
@@ -27,13 +31,18 @@ internal object MapQueryParser {
         Regex("(?iu)^\\s*(?:пожалуйста\\s+)?маршрут\\s+(?:(?:до|к|ко|в|во)\\s+)?"),
         Regex("(?iu)^\\s*(?:пожалуйста\\s+)?(?:найди(?:те)?|найти)\\s+ближайш[а-яё]*\\s+"),
         Regex("(?iu)^\\s*(?:пожалуйста\\s+)?(?:и\\s+)?(?:найди(?:те)?|найти|покажи(?:те)?|показать)\\s+(?:мне\\s+)?(?:на\\s+карте\\s+)?"),
-        Regex("(?iu)^\\s*(?:пожалуйста\\s+)?(?:до|к|ко|в|во)\\s+")
+        Regex("(?iu)^\\s*(?:пожалуйста\\s+)?(?:show(?:\\s+me)?\\s+on\\s+(?:the\\s+)?map|show\\s+on\\s+(?:the\\s+)?map)\\s+"),
+        Regex("(?iu)^\\s*(?:пожалуйста\\s+)?show(?:\\s+me)?\\s+"),
+        Regex("(?iu)^\\s*(?:пожалуйста\\s+)?open\\s+(?:the\\s+)?map\\s*"),
+        Regex("(?iu)^\\s*(?:пожалуйста\\s+)?directions\\s+to\\s+"),
+        Regex("(?iu)^\\s*(?:пожалуйста\\s+)?where\\s+is\\s+"),
+        Regex("(?iu)^\\s*(?:пожалуйста\\s+)?(?:до|к|ко|в|во|to|in|at)\\s+")
     )
 
-    private val trailingMapPhrase = Regex("(?iu)\\s+(?:на\\s+карте|на\\s+карту|по\\s+карте)\\s*$")
+    private val trailingMapPhrase = Regex("(?iu)\\s+(?:на\\s+карте|на\\s+карту|по\\s+карте|on\\s+(?:the\\s+)?map)\\s*$")
     private val leadingSeparators = Regex("^[\\s,;:.!?—–-]+")
-    private val leadingPreposition = Regex("(?iu)^(?:до|к|ко|в|во|на)\\s+")
-    private val trailingPoliteness = Regex("(?iu)\\s+пожалуйста\\s*$")
+    private val leadingPreposition = Regex("(?iu)^(?:до|к|ко|в|во|на|to|in|at)\\s+")
+    private val trailingPoliteness = Regex("(?iu)\\s+(?:пожалуйста|please)\\s*$")
     private val whitespace = Regex("\\s+")
 
     fun isMapIntent(message: String): Boolean {
@@ -43,8 +52,7 @@ internal object MapQueryParser {
 
     /**
      * Returns only the destination/search phrase, preserving its original
-     * spelling and capitalization. Returns null when the user did not name a
-     * place (for example, "Где я сейчас?").
+     * spelling and capitalization. Returns null when no place was named.
      */
     fun extractQuery(message: String): String? {
         var query = message.trim()
