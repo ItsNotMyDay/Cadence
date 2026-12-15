@@ -1131,7 +1131,6 @@ private fun CadeApp(
                         Triple(Manifest.permission.WRITE_CALENDAR, "Запись в календарь", 7106),
                         Triple(Manifest.permission.CALL_PHONE, "Телефонные вызовы", 7105),
                         Triple(Manifest.permission.RECORD_AUDIO, "Микрофон", 7104),
-                        Triple(Manifest.permission.ACCESS_FINE_LOCATION, "Геолокация", 7107),
                         Triple(Manifest.permission.BLUETOOTH_CONNECT, "Устройства поблизости (Bluetooth)", 7108)
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1150,6 +1149,26 @@ private fun CadeApp(
                                 ))
                             }
                         }) { Text(if (android.provider.Settings.System.canWrite(context)) "Готово" else "Разрешить") }
+                    }
+                    val fineLocationGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    val coarseLocationGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Геолокация")
+                            val locationState = when {
+                                fineLocationGranted -> "Разрешена точная геопозиция"
+                                coarseLocationGranted -> "Разрешена приблизительная геопозиция"
+                                else -> "Не разрешено"
+                            }
+                            Text(locationState, style = MaterialTheme.typography.bodySmall,
+                                color = if (coarseLocationGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(enabled = !coarseLocationGranted, onClick = {
+                            activity.requestPermissions(
+                                arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION),
+                                7107
+                            )
+                        }) { Text(if (coarseLocationGranted) "Готово" else "Разрешить") }
                     }
                     permissionRows.forEach { (permission, label, requestCode) ->
                         val granted = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
