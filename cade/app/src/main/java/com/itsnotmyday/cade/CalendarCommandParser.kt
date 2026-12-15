@@ -1,0 +1,277 @@
+package com.itsnotmyday.cade
+
+import org.json.JSONObject
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
+import java.util.Locale
+
+internal data class CalendarEventDraft(
+    val title: String,
+    val date: LocalDate,
+    val time: LocalTime?
+) {
+    fun toToolArguments(): JSONObject {
+        val arguments = JSONObject()
+            .put("title", title)
+            .put("date", date.toString())
+            .put("all_day", time == null)
+        time?.let {
+            val start = date.atTime(it).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            arguments.put("start_epoch_ms", start)
+        }
+        return arguments
+    }
+
+    fun modelDateTime(): String =
+        (time?.let { date.atTime(it) } ?: date.atStartOfDay()).toString()
+}
+
+/**
+ * Conservative parser for explicit calendar creation commands.
+ *
+ * It only returns a draft when the user explicitly asks to create an event,
+ * supplies a recognizable calendar date, and provides a usable title.
+ * Ambiguous clock times and dates in the past are left to Gateway for
+ * clarification instead of being silently scheduled.
+ */
+internal object CalendarCommandParser {
+    private val createVerb = Regex(
+        "(?iu)\\b(?:добавь(?:те)?|добавить|создай(?:те)?|создать|запланируй(?:те)?|запланировать|" +
+            "назначь(?:те)?|назначить|поставь(?:те)?|поставить|внеси(?:те)?|внести|" +
+            "schedule|create|add|book)\\b"
+    )
+    private val eventContext = Regex(
+        "(?iu)\\b(?:календар[ьяею]|событи[еяию]|встреч[уаеи]|мероприят[иея]|совещани[еяею]|" +
+            "звонок|при[её]м|визит|appointment|meeting|event)\\b"
+    )
+
+    private val isoDate = Regex("(?iu)\\b(\\d{4})-(\\d{1,2})-(\\d{1,2})\\b")
+    private val numericDate = Regex("(?iu)\\b(\\d{1,2})[./](\\d{1,2})[./](\\d{4})\\b")
+    private val monthDate = Regex(
+        "(?iu)\\b(\\d{1,2})\\s+(январ[ьяею]|феврал[ьяею]|март[а-яё]*|апрел[ьяею]|" +
+            "ма[йяе]|июн[ьяею]|июл[ьяею]|август[а-яё]*|сентябр[ьяею]|октябр[ьяею]|" +
+            "ноябр[ьяею]|декабр[ьяею])(?:\\s+(\\d{4}))?\\b"
+    )
+    private val relativeDate = Regex(
+        "(?iu)\\b(послезавтра|завтра|сегодня|tomorrow|today|day after tomorrow|" +
+            "через\\s+(?:\\d+|один|два|три|четыре|пять|шесть)\\s+дн[а-яё]*|через\\s+недел[юи])\\b"
+    )
+    private val weekdayDate = Regex(
+        "(?iu)\\b(?:(?:в|на|next)\\s+)?(?:(следующ(?:ий|ую|ее|ие)|следующей)\\s+)?" +
+            "(понедельник(?:а|у|ом|е)?|вторник(?:а|у|ом|е)?|сред(?:а|у|ы|ой|е)|" +
+            "четверг(?:а|у|ом|е)?|пятниц(?:а|у|ей)|суббот(?:а|у|ой|е)|" +
+            "воскресень(?:е|я|ю|ем|и)|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\\b"
+    )
+
+    private val explicitTime = Regex(
+        "(?iu)\\b(?:в|к|at)\\s*(\\d{1,2})(?::(\\d{2}))?\\s*" +
+            "(?:(?:час(?:а|ов)?|ч)\\b\\s*)?(утра|вечера|дня|ночи|am|pm)?\\b"
+    )
+    private val clockTime = Regex("(?iu)\\b(\\d{1,2})[:.](\\d{2})\\b")
+    private val specialTime = Regex("(?iu)\\b(?:в|к|at)\\s+(полдень|полночь|noon|midnight)\\b")
+
+    private val leadingCommand = Regex(
+        "(?iu)^\\s*(?:пожалуйста\\s+)?(?:добавь(?:те)?|добавить|создай(?:те)?|создать|" +
+            "запланируй(?:те)?|запланировать|назначь(?:те)?|назначить|поставь(?:те)?|" +
+            "поставить|внеси(?:те)?|внести|schedule|create|add|book)\\s+"
+    )
+    private val calendarFiller = Regex("(?iu)\\b(?:в\\s+)?календар[ьяею]\\b")
+    private val leadingConnector = Regex("(?iu)^\\s*(?:(?:на|в|к|до|для)\\s+)+")
+    private val trailingConnector = Regex("(?iu)\\s+(?:(?:на|в|к|до|для)\\s+)+$")
+    private val whitespace = Regex("\\s+")
+
+    fun isCreateIntent(message: String): Boolean {
+        val normalized = message.replace('ё', 'е')
+        return createVerb.containsMatchIn(normalized) && eventContext.containsMatchIn(normalized)
+    }
+
+    fun parse(
+        message: String,
+        now: LocalDateTime = LocalDateTime.now()
+    ): CalendarEventDraft? {
+        if (!isCreateIntent(message)) return null
+
+        val parsedDate = parseDate(message, now.toLocalDate()) ?: return null
+        var remainder = message.removeRange(parsedDate.start, parsedDate.end)
+
+        val parsedTime = parseTime(remainder) ?: return null
+        if (parsedTime.ambiguous) return null
+        parsedTime.start?.let { start ->
+            remainder = remainder.removeRange(start, parsedTime.end ?: start)
+        }
+
+        val title = extractTitle(remainder)
+        if (title.isBlank()) return null
+
+        val scheduledAt = parsedTime.time?.let { parsedDate.date.atTime(it) }
+        if (scheduledAt != null && scheduledAt.isBefore(now)) return null
+
+        return CalendarEventDraft(title, parsedDate.date, parsedTime.time)
+    }
+
+    private data class ParsedDate(val date: LocalDate, val start: Int, val end: Int)
+    private data class ParsedTime(
+        val time: LocalTime?,
+        val start: Int? = null,
+        val end: Int? = null,
+        val ambiguous: Boolean = false
+    )
+
+    private fun parseDate(message: String, today: LocalDate): ParsedDate? {
+        isoDate.find(message)?.let { match ->
+            val date = runCatching {
+                LocalDate.of(
+                    match.groupValues[1].toInt(),
+                    match.groupValues[2].toInt(),
+                    match.groupValues[3].toInt()
+                )
+            }.getOrNull() ?: return null
+            return ParsedDate(date, match.range.first, match.range.last + 1)
+        }
+
+        numericDate.find(message)?.let { match ->
+            val date = runCatching {
+                LocalDate.of(
+                    match.groupValues[3].toInt(),
+                    match.groupValues[2].toInt(),
+                    match.groupValues[1].toInt()
+                )
+            }.getOrNull() ?: return null
+            return ParsedDate(date, match.range.first, match.range.last + 1)
+        }
+
+        monthDate.find(message)?.let { match ->
+            val day = match.groupValues[1].toInt()
+            val month = monthNumber(match.groupValues[2]) ?: return null
+            val explicitYear = match.groupValues[3].toIntOrNull()
+            var date = runCatching {
+                LocalDate.of(explicitYear ?: today.year, month, day)
+            }.getOrNull() ?: return null
+            if (explicitYear == null && date.isBefore(today)) date = date.plusYears(1)
+            return ParsedDate(date, match.range.first, match.range.last + 1)
+        }
+
+        relativeDate.find(message)?.let { match ->
+            val phrase = match.groupValues[1].lowercase(Locale.ROOT).replace('ё', 'е')
+            val days = when {
+                phrase == "сегодня" || phrase == "today" -> 0L
+                phrase == "завтра" || phrase == "tomorrow" -> 1L
+                phrase == "послезавтра" || phrase == "day after tomorrow" -> 2L
+                phrase == "через неделю" -> 7L
+                phrase.startsWith("через ") -> {
+                    val count = phrase.substringAfter("через ").substringBefore(" ").toIntOrNull()
+                        ?: when (phrase.substringAfter("через ").substringBefore(" ")) {
+                            "один" -> 1
+                            "два" -> 2
+                            "три" -> 3
+                            "четыре" -> 4
+                            "пять" -> 5
+                            "шесть" -> 6
+                            else -> return null
+                        }
+                    count.toLong()
+                }
+                else -> return null
+            }
+            return ParsedDate(today.plusDays(days), match.range.first, match.range.last + 1)
+        }
+
+        weekdayDate.find(message)?.let { match ->
+            val phrase = match.groupValues[2].lowercase(Locale.ROOT).replace('ё', 'е')
+            val nextWeek = match.groupValues[1].isNotBlank() || message.substring(0, match.range.first).trimEnd().endsWith("next", ignoreCase = true)
+            val day = weekdayNumber(phrase) ?: return null
+            val target = DayOfWeek.of(day)
+            val date = today.with(if (nextWeek) TemporalAdjusters.next(target) else TemporalAdjusters.nextOrSame(target))
+            return ParsedDate(date, match.range.first, match.range.last + 1)
+        }
+
+        return null
+    }
+
+    private fun monthNumber(month: String): Int? {
+        val value = month.lowercase(Locale.ROOT).replace('ё', 'е')
+        return when {
+            value.startsWith("январ") -> 1
+            value.startsWith("феврал") -> 2
+            value.startsWith("март") -> 3
+            value.startsWith("апрел") -> 4
+            value.startsWith("ма") -> 5
+            value.startsWith("июн") -> 6
+            value.startsWith("июл") -> 7
+            value.startsWith("август") -> 8
+            value.startsWith("сентябр") -> 9
+            value.startsWith("октябр") -> 10
+            value.startsWith("ноябр") -> 11
+            value.startsWith("декабр") -> 12
+            else -> null
+        }
+    }
+
+    private fun weekdayNumber(day: String): Int? = when {
+        day.startsWith("понедельник") || day == "monday" -> 1
+        day.startsWith("вторник") || day == "tuesday" -> 2
+        day.startsWith("сред") || day == "wednesday" -> 3
+        day.startsWith("четверг") || day == "thursday" -> 4
+        day.startsWith("пятниц") || day == "friday" -> 5
+        day.startsWith("суббот") || day == "saturday" -> 6
+        day.startsWith("воскресень") || day == "sunday" -> 7
+        else -> null
+    }
+
+    private fun parseTime(message: String): ParsedTime {
+        specialTime.find(message)?.let { match ->
+            val word = match.groupValues[1].lowercase(Locale.ROOT)
+            val time = if (word == "полдень" || word == "noon") LocalTime.NOON else LocalTime.MIDNIGHT
+            return ParsedTime(time, match.range.first, match.range.last + 1)
+        }
+
+        val explicit = explicitTime.find(message)
+        val match = explicit ?: clockTime.find(message) ?: return ParsedTime(null)
+        val hourIndex = if (explicit != null) 1 else 1
+        val minuteIndex = 2
+        val hour = match.groupValues[hourIndex].toIntOrNull() ?: return ParsedTime(null, ambiguous = true)
+        val minute = match.groupValues[minuteIndex].takeIf { it.isNotBlank() }?.toIntOrNull() ?: 0
+        val hasClockMinutes = match.groupValues[minuteIndex].isNotBlank()
+        val suffix = if (explicit != null) match.groupValues[3].lowercase(Locale.ROOT) else ""
+        if (hour !in 0..23 || minute !in 0..59) return ParsedTime(null, ambiguous = true)
+
+        if (!hasClockMinutes && suffix.isBlank() && hour in 1..12) {
+            return ParsedTime(null, match.range.first, match.range.last + 1, ambiguous = true)
+        }
+
+        val normalizedHour = when (suffix) {
+            "вечера", "дня", "pm" -> if (hour in 1..11) hour + 12 else hour
+            "утра", "ночи", "am" -> if (hour == 12) 0 else hour
+            else -> hour
+        }
+        if (normalizedHour !in 0..23) return ParsedTime(null, ambiguous = true)
+        return ParsedTime(
+            LocalTime.of(normalizedHour, minute),
+            match.range.first,
+            match.range.last + 1
+        )
+    }
+
+    private fun extractTitle(message: String): String {
+        var title = message.trim()
+        title = leadingCommand.replaceFirst(title, "")
+        title = calendarFiller.replace(title, " ")
+        title = trailingConnector.replace(title, "")
+        title = leadingConnector.replace(title, "")
+        title = whitespace.replace(title, " ").trim(' ', ',', ';', ':', '.', '!', '?', '«', '»', '"', '\'')
+        title = when {
+            Regex("(?iu)^встречу\\b").containsMatchIn(title) ->
+                "Встреча" + title.replaceFirst(Regex("(?iu)^встречу"), "").let { rest -> rest }
+            Regex("(?iu)^событие\\b\\s*[:,-]?\\s*").containsMatchIn(title) ->
+                Regex("(?iu)^событие\\b\\s*[:,-]?\\s*").replaceFirst(title, "")
+            else -> title
+        }
+        title = whitespace.replace(title, " ").trim(' ', ',', ';', ':', '.', '!', '?', '«', '»', '"', '\'')
+        if (title.isBlank()) return ""
+        return title.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
+    }
+}
