@@ -216,7 +216,7 @@ class CadeResponseService : Service() {
                             .let { it as? String }.orEmpty()
                         historyWithHandoff[systemIndex] = CadeChatTurn(
                             "system",
-                            originalSystem + "\\n" + handoffInstruction
+                            originalSystem + "\n" + handoffInstruction
                         )
                     } else {
                         historyWithHandoff.add(0, CadeChatTurn("system", handoffInstruction))
