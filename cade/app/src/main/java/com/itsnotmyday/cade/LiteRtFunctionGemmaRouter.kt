@@ -143,7 +143,7 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
                     conversation.sendMessage(nextMessage)
                 }
                 if (modelReply.toolCalls.isEmpty()) {
-                    val finalText = modelReply.text.trim()
+                    val finalText = modelReply.contents.toString().trim()
                     if (finalText.isBlank()) error("Локальная модель вернула пустой ответ.")
                     onDelta(finalText)
                     return@withLock finalText
