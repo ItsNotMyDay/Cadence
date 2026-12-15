@@ -179,7 +179,16 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
                         )
                 )
             }
-            val decision = LocalRouterContract.parseToolCalls(calls)
+            val parsedDecision = LocalRouterContract.parseToolCalls(calls)
+            val decision = FunctionGemmaMobileActionsAdapter.stabilizeMapDecision(
+                userMessage,
+                candidateTools,
+                mobileActionTools,
+                parsedDecision
+            )
+            if (decision != parsedDecision && "open_map" in candidateTools) {
+                onStatus("Проверил название места по исходной команде — выполняю поиск на карте локально…")
+            }
             when (decision) {
                 is LocalRouteDecision.ExecuteLocal -> onStatus("Локальное действие выбрано — готовлю выполнение…")
                 is LocalRouteDecision.Clarify -> onStatus("Нужно уточнить параметры действия…")
@@ -418,9 +427,9 @@ private object FunctionGemmaMobileActionsAdapter {
         val arguments = when (toolName) {
             "torch_on", "torch_off", "open_wifi_panel" -> JSONObject()
             "open_map" -> {
-                val query = extractMapQuery(userMessage)
-                if (query.isBlank()) return null
-                JSONObject().put("query", query)
+                val query = MapQueryParser.extractQuery(userMessage)
+                if (query.isNullOrBlank() && !MapQueryParser.isOpenMapAppRequest(userMessage)) return null
+                JSONObject().put("query", query.orEmpty())
             }
             else -> return null
         }
@@ -433,9 +442,9 @@ private object FunctionGemmaMobileActionsAdapter {
             "torch_off" in tools -> "Turn off the flashlight."
             "open_wifi_panel" in tools -> "Open the WiFi settings."
             "open_map" in tools -> {
-                val query = extractMapQuery(userMessage)
-                if (query.isBlank()) {
-                    "Show the requested location on the map."
+                val query = MapQueryParser.extractQuery(userMessage)
+                if (query.isNullOrBlank()) {
+                    "Open the map application."
                 } else {
                     "Show $query on the map."
                 }
@@ -450,35 +459,23 @@ private object FunctionGemmaMobileActionsAdapter {
     }
 
     /**
-     * Remove Russian navigation verbs and map-related filler, but preserve the
-     * destination itself (including its original spelling and language).
+     * Keep an explicit, single-intent map request local even if unconstrained
+     * FunctionGemma predicts handoff or returns an unusable query. The original
+     * user text is authoritative for the destination.
      */
-    private fun extractMapQuery(message: String): String {
-        var query = message.trim()
-        val removablePhrases = listOf(
-            "как добраться",
-            "где находится",
-            "где расположена",
-            "покажи мне",
-            "покажите мне",
-            "открой мне",
-            "проложи маршрут",
-            "построй маршрут",
-            "найди ближайшую",
-            "найди ближайший",
-            "найди ближайшее",
-            "найди ближайшие"
-        )
-        removablePhrases.forEach { phrase ->
-            query = query.replace(Regex("(?iu)\\b" + Regex.escape(phrase) + "\\b"), " ")
+    fun stabilizeMapDecision(
+        userMessage: String,
+        candidateTools: Set<String>,
+        modelTools: Set<String>,
+        decision: LocalRouteDecision
+    ): LocalRouteDecision {
+        val fallback = deterministicFallback(userMessage, candidateTools, modelTools) ?: return decision
+        return when (decision) {
+            is LocalRouteDecision.ExecuteLocal ->
+                if (decision.calls.singleOrNull()?.name == "open_map") fallback else decision
+            is LocalRouteDecision.HandoffToGateway,
+            is LocalRouteDecision.Clarify,
+            LocalRouteDecision.NoToolCall -> fallback
         }
-        query = query.replace(
-            Regex("(?iu)\\b(?:покажи|показать|покажите|открой|открыть|откройте|найди|найти|проложи|проложить|построй|построить|маршрут|карту|карта|на\u0020карте|на\u0020карту|по\u0020карте|мне|пожалуйста|ближайшую|ближайший|ближайшее|ближайшие)\\b"),
-            " "
-        )
-        query = query.replace(Regex("(?iu)^\\s*(?:до|к|ко|в|во|на|около|рядом\\s+с)\\s+"), "")
-        return query
-            .replace(Regex("\\s+"), " ")
-            .trim(' ', ',', ';', ':', '.', '!', '?', '«', '»', '"', '\'')
     }
 }
