@@ -389,6 +389,10 @@ private fun CadeApp(
             "позвони", "позвонить", "позвоните", "набери", "набрать", "наберите", "набери номер",
             "соверши звонок", "сделай звонок", "сделай вызов", "вызови", "вызвать", "вызовите", "свяжись с"
         ).any { it in normalizedCallPrompt }
+        val explicitContactSearch = listOf(
+            "найди контакт", "найти контакт", "покажи контакт", "покажи контакты",
+            "найди номер", "найти номер", "номер телефона", "телефон контакта", "найди человека в контактах"
+        ).any { it in normalizedCallPrompt }
         val hasDirectNumber = AndroidToolRegistry.isPhoneNumberInput(prompt) || Regex("""(?:\+?\d[\d\s().-]{5,})""").containsMatchIn(prompt)
         val createsCalendarEvent = listOf(
             "запланируй", "запланировать", "добавь в календарь", "добавь событие",
@@ -401,7 +405,7 @@ private fun CadeApp(
         val calendarRequest = createsCalendarEvent || changesCalendarEvent
         val needCalendarRead = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED
         val needCalendarWrite = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED
-        if (!localOnlyEnabled && calendarRequest && (needCalendarRead || needCalendarWrite)) {
+        if (calendarRequest && (needCalendarRead || needCalendarWrite)) {
             pendingCalendarPermissionPrompt = prompt
             val permissions = buildList {
                 if (needCalendarRead) add(Manifest.permission.READ_CALENDAR)
@@ -412,13 +416,14 @@ private fun CadeApp(
             return@submit
         }
         val hasPendingNumberChoice = AndroidToolRegistry.hasPendingCallSelection(context)
-        val needPhonePermission = !localOnlyEnabled && (explicitCall || hasPendingNumberChoice) &&
+        val needPhonePermission = (explicitCall || hasPendingNumberChoice) &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED
-        val needContactsPermission = !localOnlyEnabled && explicitCall && !hasDirectNumber &&
+        val needsContactRead = explicitContactSearch || (explicitCall && !hasDirectNumber)
+        val needContactsPermission = needsContactRead &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED
         if (needPhonePermission || needContactsPermission) {
             pendingCallPermissionPrompt = prompt
-            pendingCallNeedsContacts = explicitCall && !hasDirectNumber
+            pendingCallNeedsContacts = needsContactRead
             val permissions = buildList {
                 if (needPhonePermission) add(Manifest.permission.CALL_PHONE)
                 if (needContactsPermission) add(Manifest.permission.READ_CONTACTS)
@@ -1236,7 +1241,7 @@ private fun CadeApp(
                     }
                     if (localOnlyEnabled) {
                         Text(
-                            "Запросы обрабатываются на телефоне без Gateway. В этом режиме доступны текстовые ответы; Android-инструменты и обработка фото пока не используются.",
+                            "Запросы и Android-действия выполняются на телефоне без Gateway. Разрешения и подтверждения Android сохраняются; обработка фото пока не поддерживается.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
