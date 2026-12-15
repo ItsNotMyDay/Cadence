@@ -1,6 +1,7 @@
 package com.itsnotmyday.cade
 
 import android.content.Context
+import android.app.ActivityManager
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
@@ -127,6 +128,16 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
     private suspend fun ensureEngine(context: Context, modelPath: String): Engine {
         if (engine != null && loadedModelPath == modelPath && engine?.isInitialized() == true) {
             return engine!!
+        }
+        val modelBytes = File(modelPath).length().coerceAtLeast(1L)
+        val memoryManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memoryInfo = ActivityManager.MemoryInfo()
+        memoryManager.getMemoryInfo(memoryInfo)
+        val minimumAvailableBytes = (modelBytes * 3L / 2L).coerceAtLeast(512L * 1024L * 1024L)
+        if (memoryInfo.lowMemory || memoryInfo.availMem < minimumAvailableBytes) {
+            val availableMb = memoryInfo.availMem / (1024L * 1024L)
+            val requiredMb = minimumAvailableBytes / (1024L * 1024L)
+            error("Недостаточно свободной оперативной памяти для локальной модели: доступно около ${availableMb} МБ, желательно не менее ${requiredMb} МБ. Cade переключится на Gateway.")
         }
         withContext(Dispatchers.IO) {
             engine?.let { runCatching { it.close() } }
