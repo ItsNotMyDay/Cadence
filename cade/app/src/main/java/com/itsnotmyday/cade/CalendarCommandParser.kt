@@ -85,7 +85,7 @@ internal object CalendarCommandParser {
         "(?iu)\\b(?:добавь(?:те)?|добавить|создай(?:те)?|создать|запланируй(?:те)?|запланировать|" +
             "назначь(?:те)?|назначить|поставь(?:те)?|поставить|внеси(?:те)?|внести|schedule|create|add|book)\\s+" +
             "(?:(?:мне|пожалуйста)\\s+)*(?:(?:в\\s+)?календар[ьяею]\\s+)?" +
-            "(?:событи[еяию]|встреч[уаеи]|мероприят[иея]|совещани[еяею]|звонок|при[её]м|визит|appointment|meeting|event)\\b"
+            "(?:событи[еяию]|встреч[уаеи]|мероприяти[еяюи]|совещани[еяею]|звонок|при[её]м|визит|appointment|meeting|event)\\b"
     )
     private val addToCalendarCommand = Regex(
         "(?iu)\\b(?:добавь(?:те)?|добавить|создай(?:те)?|создать|запланируй(?:те)?|запланировать|" +
@@ -281,8 +281,8 @@ internal object CalendarCommandParser {
         title = when {
             Regex("(?iu)^встречу\\b").containsMatchIn(title) ->
                 "Встреча" + title.replaceFirst(Regex("(?iu)^встречу"), "").let { rest -> rest }
-            Regex("(?iu)^событие\\b\\s*[:,-]?\\s*").containsMatchIn(title) ->
-                Regex("(?iu)^событие\\b\\s*[:,-]?\\s*").replaceFirst(title, "")
+            Regex("(?iu)^(?:событие|мероприятие)\\b\\s*[:,-]?\\s*").containsMatchIn(title) ->
+                Regex("(?iu)^(?:событие|мероприятие)\\b\\s*[:,-]?\\s*").replaceFirst(title, "")
             else -> title
         }
         title = whitespace.replace(title, " ").trim(' ', ',', ';', ':', '.', '!', '?', '«', '»', '"', '\'')
