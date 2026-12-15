@@ -21,11 +21,11 @@ The file is installed into Cade's private app storage. It is not stored in Downl
 
 The base FunctionGemma HF repository currently exposes the model checkpoint as .safetensors. That is not directly loadable by LiteRT-LM. It must be converted first using the Google AI Edge / LiteRT export workflow. The app deliberately refuses a .safetensors upload/download instead of accepting a file that cannot run.
 
-The `litert-community/functiongemma-270m-ft-mobile-actions` Hugging Face repository provides a ready-to-run CPU checkpoint named `mobile_actions_q8_ekv1024.litertlm` (about 289 MB). The Settings screen has a button that fills in its direct HTTPS download URL.
+The `litert-community/functiongemma-270m-ft-mobile-actions` Hugging Face repository provides a ready-to-run CPU checkpoint named `mobile_actions_q8_ekv1024.litertlm` (about 289 MB). Its embedding KV cache is 1024 tokens, and the published fine-tuning examples use a maximum sequence length of 997 tokens. This is a strict prompt budget, not a 1024-token output allowance. The Settings screen has a button that fills in its direct HTTPS download URL.
 
 This repository is gated by the Gemma license: first open [the model page](https://huggingface.co/litert-community/functiongemma-270m-ft-mobile-actions), accept the terms, then create a Hugging Face read token and paste it into Cade's token field.
 
-This is a task-fine-tuned Google Mobile Actions checkpoint, not a Cade-specific model. It is suitable for verifying model download, LiteRT-LM initialization and the local tool-call pipeline. It was not trained on Cade's 50 tool definitions, so successful execution of every Cade tool is not expected. Do not use its results as a quality benchmark for the final router.
+This is a task-fine-tuned Google Mobile Actions checkpoint, not a Cade-specific model. Its published fine-tune supports seven functions: flashlight on/off, create contact, send email, show map, open Wi-Fi settings and create calendar event. Cade maps the compatible flashlight, map, Wi-Fi and calendar function names to native actions. Other Cade tools are exposed with compact schemas as an experimental fallback; quality is not guaranteed until a Cade-specific fine-tune is trained. Do not use its results as a quality benchmark for the final router.
 
 ## Enable local routing
 
@@ -33,7 +33,7 @@ After a valid model file is installed, switch on Local routing in the same setti
 
 A local router request:
 - runs FunctionGemma on the phone using LiteRT-LM's CPU backend;
-- exposes only candidate skills selected by the prefilter;
+- exposes only one or two narrowly selected functions, with compact JSON schemas and a short system instruction, to remain inside the 1024-token context window;
 - returns function calls without auto-executing them inside LiteRT-LM;
 - executes actions with Cade's native Kotlin executor and permission/confirmation checks.
 
