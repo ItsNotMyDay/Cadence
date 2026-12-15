@@ -345,9 +345,10 @@ internal object CalendarCommandParser {
             amPm != null -> match.groupValues[2].lowercase(Locale.ROOT)
             else -> ""
         }
+        val hasEnglishAtPrefix = explicit != null && match.value.startsWith("at", ignoreCase = true)
         if (hour !in 0..23 || minute !in 0..59) return ParsedTime(null, ambiguous = true)
 
-        if (suffix.isBlank() && !hasExplicitMinutes && hour in 1..12) {
+        if (suffix.isBlank() && hour in 1..12 && (!hasExplicitMinutes || hasEnglishAtPrefix)) {
             return ParsedTime(null, match.range.first, match.range.last + 1, ambiguous = true)
         }
 
