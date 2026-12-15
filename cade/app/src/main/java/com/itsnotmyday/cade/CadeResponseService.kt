@@ -182,6 +182,8 @@ class CadeResponseService : Service() {
                 LiteRtFunctionGemmaRouter.generateText(
                     history = history,
                     onStatus = { status -> updateProgressStatus(status) },
+                    onToolCall = { toolName -> updateProgressStatus(localActionProgress(toolName)) },
+                    confirmAction = { prompt -> confirmInNotification(prompt) },
                     onDelta = { delta ->
                         response.append(delta)
                         prefs.edit()
