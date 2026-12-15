@@ -180,14 +180,22 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
                 )
             }
             val parsedDecision = LocalRouterContract.parseToolCalls(calls)
-            val decision = FunctionGemmaMobileActionsAdapter.stabilizeMapDecision(
+            val mapDecision = FunctionGemmaMobileActionsAdapter.stabilizeMapDecision(
                 userMessage,
                 candidateTools,
                 mobileActionTools,
                 parsedDecision
             )
+            val decision = FunctionGemmaMobileActionsAdapter.stabilizeCalendarDecision(
+                userMessage,
+                candidateTools,
+                mobileActionTools,
+                mapDecision
+            )
             if (decision != parsedDecision && "open_map" in candidateTools) {
                 onStatus("Проверил название места по исходной команде — выполняю поиск на карте локально…")
+            } else if (decision != parsedDecision && "create_calendar_event" in candidateTools) {
+                onStatus("Проверил дату и время по исходной команде — готовлю событие локально…")
             }
             when (decision) {
                 is LocalRouteDecision.ExecuteLocal -> onStatus("Локальное действие выбрано — готовлю выполнение…")
@@ -402,7 +410,8 @@ private object FunctionGemmaMobileActionsAdapter {
         "torch_on",
         "torch_off",
         "open_wifi_panel",
-        "open_map"
+        "open_map",
+        "create_calendar_event"
     )
 
     fun supportedTools(candidateTools: Set<String>): Set<String> =
@@ -431,6 +440,8 @@ private object FunctionGemmaMobileActionsAdapter {
                 if (query.isNullOrBlank() && !MapQueryParser.isOpenMapAppRequest(userMessage)) return null
                 JSONObject().put("query", query.orEmpty())
             }
+            "create_calendar_event" ->
+                CalendarCommandParser.parse(userMessage)?.toToolArguments() ?: return null
             else -> return null
         }
         return LocalRouteDecision.ExecuteLocal(listOf(LocalToolCall(toolName, arguments)))
@@ -450,9 +461,15 @@ private object FunctionGemmaMobileActionsAdapter {
                 }
             }
             "create_calendar_event" in tools -> {
-                "Create a new calendar event from this Russian request: \"$userMessage\". " +
-                    "Keep the event title in Russian. Interpret relative dates using the current date and time " +
-                    "provided in the system instruction. Return datetime in YYYY-MM-DDTHH:MM:SS format."
+                val draft = CalendarCommandParser.parse(userMessage)
+                if (draft == null) {
+                    "Create a new calendar event from this request: \"$userMessage\". " +
+                        "Keep the event title in the user's language. Return datetime in YYYY-MM-DDTHH:MM:SS format."
+                } else {
+                    "Create a calendar event with title \"" + draft.title + "\" and local date/time \"" +
+                        draft.modelDateTime() + "\". Return the exact same date and time in datetime " +
+                        "using YYYY-MM-DDTHH:MM:SS format. Keep the title unchanged."
+                }
             }
             else -> userMessage
         }
@@ -460,8 +477,7 @@ private object FunctionGemmaMobileActionsAdapter {
 
     /**
      * Keep an explicit, single-intent map request local even if unconstrained
-     * FunctionGemma predicts handoff or returns an unusable query. The original
-     * user text is authoritative for the destination.
+     * FunctionGemma predicts handoff or returns an unusable query.
      */
     fun stabilizeMapDecision(
         userMessage: String,
@@ -477,5 +493,19 @@ private object FunctionGemmaMobileActionsAdapter {
             is LocalRouteDecision.Clarify,
             LocalRouteDecision.NoToolCall -> fallback
         }
+    }
+
+    /**
+     * A fully parsed calendar command is authoritative. Never let a model's
+     * guessed date/time or handoff override an explicit date and time supplied
+     * by the user.
+     */
+    fun stabilizeCalendarDecision(
+        userMessage: String,
+        candidateTools: Set<String>,
+        modelTools: Set<String>,
+        decision: LocalRouteDecision
+    ): LocalRouteDecision {
+        return deterministicFallback(userMessage, candidateTools, modelTools) ?: decision
     }
 }
