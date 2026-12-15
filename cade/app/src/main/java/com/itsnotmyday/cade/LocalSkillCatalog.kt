@@ -87,7 +87,7 @@ object LocalSkillCatalog {
         val text = userMessage.lowercase().replace('ё', 'е').replace(Regex("\\s+"), " ").trim()
         val selected = linkedSetOf<String>()
 
-        if (listOf(
+        if (CalendarCommandParser.isCreateIntent(text) || listOf(
                 "замет", "запис", "сохрани", "сохран", "задач", "календар", "событи",
                 "встреч", "будильник", "разбуд", "проснись", "таймер", "напомин",
                 "запланир", "перенеси", "когда у меня", "мои планы", "план на завтра",
@@ -216,7 +216,7 @@ object LocalSkillCatalog {
                 hasAny(listOf("таймер")) -> add("organizer", "set_timer")
                 hasAny(listOf("будильник", "разбуд", "проснись")) -> add("organizer", "set_alarm")
                 hasAny(listOf("напомин")) -> add("organizer", "schedule_reminder")
-                hasAny(listOf("календар", "событи", "встреч")) -> add("organizer", "create_calendar_event")
+                CalendarCommandParser.parse(userMessage) != null -> add("organizer", "create_calendar_event")
                 hasAny(listOf("задач")) -> add("organizer", "create_task")
                 hasAny(listOf("замет", "запис", "сохрани")) -> add("organizer", "save_note")
             }
