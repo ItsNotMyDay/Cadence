@@ -10,6 +10,7 @@ import com.google.ai.edge.litertlm.OpenApiTool
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.tool
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -60,6 +61,8 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
 
         val activeEngine = try {
             ensureEngine(context, modelPath)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Throwable) {
             throw IllegalStateException(
                 "Не удалось загрузить локальную FunctionGemma: ${error.message ?: error.javaClass.simpleName}",
