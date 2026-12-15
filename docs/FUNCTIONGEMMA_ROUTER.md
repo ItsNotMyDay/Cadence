@@ -5,8 +5,8 @@ Status: the native router contract, LiteRT-LM runtime adapter and local-first re
 ## Architecture
 
 1. Cade receives the user message.
-2. A lightweight keyword filter selects candidate skills. It only narrows the available tool list; it does not choose the final action.
-3. LiteRT-LM runs FunctionGemma locally with the candidate Android function schemas and handoff_to_gateway.
+2. A lightweight keyword filter selects candidate skills, then a second filter selects only one or two concrete tools for the user's phrasing.
+3. LiteRT-LM runs FunctionGemma with compact schemas and a short system prompt. The 1024-token Mobile Actions context cannot fit every schema in a full skill.
 4. The local model returns structured function calls. Automatic tool execution in LiteRT-LM is disabled.
 5. Kotlin validates every tool name, asks for the existing native confirmation when needed, checks Android permissions and executes through LocalActionExecutor / AndroidToolRegistry.
 6. If the router hands off, returns no function, or cannot load the model, Cade falls back to the existing Gateway chat-completions path.
@@ -41,6 +41,7 @@ Mixed handoff and Android calls are rejected. The current first iteration does n
 - Engine initialization is lazy and occurs off the UI thread, on the first eligible local request.
 - Engine stays loaded while local routing is enabled; it is released when routing is disabled, the model is replaced, the model is removed, or Cade's full data wipe runs.
 - Maximum route generation: 128 tokens.
+- The Mobile Actions Q8 artifact has a 1024-token context; do not send complete skill schemas or verbose system instructions.
 - Native Android actions remain the single source of truth for permissions and execution.
 
 ## Model file format
@@ -62,7 +63,8 @@ Google also publishes a gated, task-fine-tuned Mobile Actions checkpoint in `lit
 
 - No model checkpoint is bundled or downloaded automatically.
 - The router currently processes the latest user message, not the full conversation context.
-- Candidate-skill filtering is a deterministic keyword prefilter; FunctionGemma selects the specific tool and arguments.
+- Candidate-skill and concrete-tool filtering are deterministic keyword prefilters; FunctionGemma selects arguments and confirms the tool call.
+- The Mobile Actions fine-tune is specialized for flashlight, Wi-Fi, map and calendar actions (plus contact creation/email sending, which Cade does not currently expose). Other Cade tools remain experimental until a Cade-specific dataset is trained.
 - CPU backend is the initial compatibility path. GPU/NPU delegate selection and device-specific benchmarking remain future work.
 - No dataset generation, SFT or LoRA is included in this stage.
 - A local runtime error falls back to Gateway rather than blocking normal chat.

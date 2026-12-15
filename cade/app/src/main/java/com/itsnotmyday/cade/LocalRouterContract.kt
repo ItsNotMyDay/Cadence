@@ -37,8 +37,15 @@ object LocalRouterContract {
         for (index in 0 until toolCalls.length()) {
             val call = toolCalls.optJSONObject(index) ?: continue
             val function = call.optJSONObject("function") ?: call
-            val name = function.optString("name").trim()
-            if (name.isBlank()) continue
+            val modelName = function.optString("name").trim()
+            if (modelName.isBlank()) continue
+            val name = when (modelName) {
+                "turn_on_flashlight" -> "torch_on"
+                "turn_off_flashlight" -> "torch_off"
+                "open_wifi_settings" -> "open_wifi_panel"
+                "show_map" -> "open_map"
+                else -> modelName
+            }
             val rawArgs = function.opt("arguments")
             val args = when (rawArgs) {
                 is JSONObject -> JSONObject(rawArgs.toString())
@@ -69,6 +76,26 @@ object LocalRouterContract {
                 }
                 if (!LocalSkillCatalog.isAndroidTool(name)) {
                     return LocalRouteDecision.Clarify("Локальный маршрутизатор выбрал неизвестный инструмент «$name».")
+                }
+                if (name == "create_calendar_event" && args.has("datetime") && !args.has("date")) {
+                    val value = args.optString("datetime").trim()
+                    val localDateTime = runCatching { java.time.LocalDateTime.parse(value) }.getOrNull()
+                    val offsetDateTime = runCatching { java.time.OffsetDateTime.parse(value) }.getOrNull()
+                    val date = localDateTime?.toLocalDate() ?: offsetDateTime?.toLocalDate()
+                        ?: runCatching { java.time.LocalDate.parse(value) }.getOrNull()
+                    if (date != null) {
+                        args.put("date", date.toString())
+                        val instant = offsetDateTime?.toInstant()
+                            ?: localDateTime?.atZone(java.time.ZoneId.systemDefault())?.toInstant()
+                        if (instant != null) {
+                            args.put("all_day", false)
+                            args.put("start_epoch_ms", instant.toEpochMilli())
+                        } else {
+                            args.put("all_day", true)
+                        }
+                    } else {
+                        return LocalRouteDecision.Clarify("Не удалось понять дату и время события. Уточни их и повтори запрос.")
+                    }
                 }
                 parsed += LocalToolCall(name, args)
             }

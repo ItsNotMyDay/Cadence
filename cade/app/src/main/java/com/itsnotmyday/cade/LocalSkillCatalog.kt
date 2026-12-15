@@ -131,6 +131,88 @@ object LocalSkillCatalog {
 
         return selected
     }
+    /**
+     * Select only the specific Android functions relevant to this utterance.
+     * The on-device Mobile Actions checkpoint has a 1024-token KV context,
+     * so passing every function in a skill makes even short commands overflow.
+     */
+    fun selectCandidateToolNames(userMessage: String, skillIds: Set<String>): Set<String> {
+        val text = userMessage.lowercase().replace('ё', 'е').replace(Regex("\\s+"), " ").trim()
+        val selected = linkedSetOf<String>()
+        fun add(skill: String, tool: String) {
+            if (skill in skillIds && isAndroidTool(tool)) selected += tool
+        }
+        val hasAny: (List<String>) -> Boolean = { words -> words.any { it in text } }
+
+        if ("device_control" in skillIds) {
+            when {
+                hasAny(listOf("фонар", "вспышк", "подсветку телефона", "фонарь телефона")) -> {
+                    val off = hasAny(listOf("выключ", "отключ", "погаси", "потуш"))
+                    add("device_control", if (off) "torch_off" else "torch_on")
+                }
+                hasAny(listOf("wi-fi", "wifi", "вайфай", "вай-фай")) ->
+                    add("device_control", "open_wifi_panel")
+                hasAny(listOf("блютуз", "bluetooth")) ->
+                    add("device_control", if (hasAny(listOf("включ", "активируй"))) "request_bluetooth_enable" else "get_bluetooth_status")
+                hasAny(listOf("яркост", "ярче", "темнее", "экран")) ->
+                    add("device_control", if (hasAny(listOf("сколько", "какая", "проверь", "текущ"))) "get_brightness" else "set_brightness")
+                hasAny(listOf("громк", "звук", "тише", "погромче", "потише")) ->
+                    add("device_control", if (hasAny(listOf("сколько", "какая", "проверь", "текущ"))) "get_volume" else "adjust_volume")
+                hasAny(listOf("настройк")) -> add("device_control", "open_settings")
+            }
+        }
+
+        if (selected.isEmpty() && "device_status" in skillIds) {
+            when {
+                hasAny(listOf("батар", "заряд", "аккумулятор")) -> add("device_status", "get_device_status")
+                hasAny(listOf("wifi", "wi-fi", "вайфай")) -> add("device_status", "get_wifi_status")
+                hasAny(listOf("блютуз", "bluetooth")) -> add("device_status", "get_bluetooth_status")
+                hasAny(listOf("фонар", "вспышк")) -> add("device_status", "torch_status")
+                hasAny(listOf("громк", "звук")) -> add("device_status", "get_volume")
+                hasAny(listOf("яркост")) -> add("device_status", "get_brightness")
+                hasAny(listOf("памят", "хранилищ", "места")) -> add("device_status", "get_storage_status")
+                else -> add("device_status", "get_device_status")
+            }
+        }
+
+        if (selected.isEmpty() && "navigation" in skillIds) {
+            when {
+                hasAny(listOf("где я", "местополож", "геопозиц", "координат")) -> add("navigation", "get_location")
+                hasAny(listOf("карт", "маршрут", "адрес", "как добраться", "путь до")) -> add("navigation", "open_map")
+                hasAny(listOf("найди", "поищи", "интернет", "сайт")) -> add("navigation", "search_web")
+            }
+        }
+
+        if (selected.isEmpty() && "media" in skillIds) {
+            when {
+                hasAny(listOf("камер", "сделай фото", "сфотограф")) -> add("media", "open_camera")
+                hasAny(listOf("список приложений", "какие приложения", "найди приложение")) -> add("media", "list_apps")
+                hasAny(listOf("открой", "запусти", "зайди в", "перейди в")) -> add("media", "open_app")
+            }
+        }
+
+        if (selected.isEmpty() && "communication" in skillIds) {
+            when {
+                hasAny(listOf("позвон", "набери", "вызови", "соверши звонок")) -> add("communication", "call_contact")
+                hasAny(listOf("контакт", "номер телефон", "найди номер")) -> add("communication", "search_contacts")
+                hasAny(listOf("поделись", "отправь текст", "передай текст")) -> add("communication", "share_text")
+            }
+        }
+
+        if (selected.isEmpty() && "organizer" in skillIds) {
+            when {
+                hasAny(listOf("таймер")) -> add("organizer", "set_timer")
+                hasAny(listOf("будильник", "разбуд", "проснись")) -> add("organizer", "set_alarm")
+                hasAny(listOf("напомин")) -> add("organizer", "schedule_reminder")
+                hasAny(listOf("календар", "событи", "встреч")) -> add("organizer", "create_calendar_event")
+                hasAny(listOf("задач")) -> add("organizer", "create_task")
+                hasAny(listOf("замет", "запис", "сохрани")) -> add("organizer", "save_note")
+            }
+        }
+
+        return selected.take(2).toSet()
+    }
+
     fun findSkill(id: String): LocalSkill? = byId[id]
 
     fun skillForTool(toolName: String): String? = toolToSkill[toolName]
