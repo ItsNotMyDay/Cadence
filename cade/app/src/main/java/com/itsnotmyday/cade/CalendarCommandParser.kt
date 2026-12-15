@@ -70,6 +70,10 @@ internal object CalendarCommandParser {
     )
     private val clockTime = Regex("(?iu)\\b(\\d{1,2})[:.](\\d{2})\\b")
     private val specialTime = Regex("(?iu)\\b(?:в|к|at)\\s+(полдень|полночь|noon|midnight)\\b")
+    private val vagueTimeOfDay = Regex(
+        "(?iu)\\b(?:утром|вечером|дн[её]м|ночью|в\\s+обед|после\\s+обеда|" +
+            "in\\s+the\\s+morning|in\\s+the\\s+evening|in\\s+the\\s+afternoon|at\\s+night|at\\s+lunch)\\b"
+    )
 
     private val leadingCommand = Regex(
         "(?iu)^\\s*(?:пожалуйста\\s+)?(?:добавь(?:те)?|добавить|создай(?:те)?|создать|" +
@@ -115,6 +119,7 @@ internal object CalendarCommandParser {
 
         val parsedTime = parseTime(remainder) ?: return null
         if (parsedTime.ambiguous) return null
+        if (parsedTime.time == null && vagueTimeOfDay.containsMatchIn(remainder)) return null
         parsedTime.start?.let { start ->
             remainder = remainder.removeRange(start, parsedTime.end ?: start)
         }
