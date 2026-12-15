@@ -123,7 +123,8 @@ internal object CalendarCommandParser {
             ".{0,80}\\b(?:в\\s+календар[ьяею]|to\\s+(?:my\\s+)?calendar)\\b"
     )
     private val nonEventCreateCommand = Regex(
-        "(?iu)\\b(?:добавь(?:те)?|добавить|создай(?:те)?|создать)\\s+(?:мне\\s+)?" +
+        "(?iu)\\b(?:добавь(?:те)?|добавить|создай(?:те)?|создать|запиши(?:те)?|записать|" +
+            "сохрани(?:те)?|сохранить)\\s+(?:мне\\s+)?" +
             "(?:заметк[а-яё]*|задач[а-яё]*|записк[а-яё]*|список)\\b"
     )
     private val informationalCreateQuestion = Regex(
