@@ -206,11 +206,22 @@ class CadeResponseService : Service() {
                     localHandled = true
                 }
                 is LocalRouteDecision.HandoffToGateway -> {
-                    gatewayHistory = history + CadeChatTurn(
-                        "system",
+                    val handoffInstruction =
                         "The on-device intent router selected Gateway handoff. Reason: ${decision.reason}. " +
                             "Answer the original user request; do not claim that any local action was executed."
-                    )
+                    val historyWithHandoff = history.toMutableList()
+                    val systemIndex = historyWithHandoff.indexOfFirst { it.role == "system" }
+                    if (systemIndex >= 0) {
+                        val originalSystem = historyWithHandoff[systemIndex].content
+                            .let { it as? String }.orEmpty()
+                        historyWithHandoff[systemIndex] = CadeChatTurn(
+                            "system",
+                            originalSystem + "\\n" + handoffInstruction
+                        )
+                    } else {
+                        historyWithHandoff.add(0, CadeChatTurn("system", handoffInstruction))
+                    }
+                    gatewayHistory = historyWithHandoff
                 }
                 LocalRouteDecision.NoToolCall, null -> Unit
             }
