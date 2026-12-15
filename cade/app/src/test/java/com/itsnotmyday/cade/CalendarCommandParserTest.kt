@@ -117,8 +117,12 @@ class CalendarCommandParserTest {
     @Test
     fun refusesUnsupportedDurationAndTimeRanges() {
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра на два часа", now))
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра на пять часов", now))
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра на двадцать минут", now))
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра с 15:00 до 16:30", now))
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра до 16:00", now))
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра до 16", now))
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра до полудня", now))
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра между 15:00 и 16:00", now))
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра примерно в 15:00", now))
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра в три часа", now))
