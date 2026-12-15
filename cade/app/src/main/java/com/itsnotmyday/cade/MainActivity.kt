@@ -421,10 +421,9 @@ private fun CadeApp(
             "соверши звонок", "сделай звонок", "сделай вызов", "вызови", "вызвать", "вызовите", "свяжись с"
         ).any { it in normalizedCallPrompt }
         val explicitContactSearch = listOf(
-            "найди контакт", "найти контакт", "покажи контакт", "покажи контакты",
-            "найди номер", "найти номер", "номер телефона", "телефон контакта",
-            "покажи телефон", "телефон у", "номер у", "какой номер у", "найди телефон",
-            "найди человека в контактах"
+            "контакт", "контактах", "найди номер", "найти номер", "номер телефона",
+            "телефон контакта", "покажи телефон", "телефон у", "номер у",
+            "какой номер у", "найди телефон", "найди человека в контактах"
         ).any { it in normalizedCallPrompt }
         val hasDirectNumber = AndroidToolRegistry.isPhoneNumberInput(prompt) || Regex("""(?:\+?\d[\d\s().-]{5,})""").containsMatchIn(prompt)
         val createsCalendarEvent = listOf(
@@ -436,14 +435,16 @@ private fun CadeApp(
                 "передвинь", "обнови", "редактируй", "отредактируй", "удали", "удалить", "убери",
                 "отмени", "отменить", "сотри").any { it in normalizedCallPrompt }
         val reminderWriteRequest = "напомин" in normalizedCallPrompt && listOf(
-            "напомни", "напомнить", "создай", "добавь", "поставь", "запланируй", "обнови", "измени", "перенеси"
+            "напомни", "напомнить", "создай", "создать", "добавь", "добавить", "сделай",
+            "поставь", "поставить", "запланируй", "запланировать", "обнови", "обновить",
+            "измени", "изменить", "перенеси", "перенести"
         ).any { it in normalizedCallPrompt }
         val locationRequest = listOf(
             "где я", "местополож", "геопозиц", "координат", "найди меня", "где находится телефон"
         ).any { it in normalizedCallPrompt }
         val bluetoothRequest = listOf("блютуз", "bluetooth").any { it in normalizedCallPrompt }
         val calendarRequest = createsCalendarEvent || changesCalendarEvent
-        val mentionsCalendarData = listOf("календар", "событи", "встреч", "мои планы", "что запланировано").any {
+        val mentionsCalendarData = listOf("календар", "событи", "встреч", "план", "мои планы", "что запланировано").any {
             it in normalizedCallPrompt
         }
         val calendarReadRequest = mentionsCalendarData && listOf(
