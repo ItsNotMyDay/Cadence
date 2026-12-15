@@ -69,6 +69,7 @@ internal object CalendarCommandParser {
             "(?:(?:час(?:а|ов)?|ч)\\b\\s*)?(утра|вечера|дня|ночи|am|pm)?\\b"
     )
     private val clockTime = Regex("(?iu)\\b(\\d{1,2})[:.](\\d{2})\\b")
+    private val standaloneAmPmTime = Regex("(?iu)\\b(\\d{1,2})\\s*(am|pm)\\b")
     private val specialTime = Regex("(?iu)\\b(?:в|к|at)\\s+(полдень|полночь|noon|midnight)\\b")
     private val vagueTimeOfDay = Regex(
         "(?iu)\\b(?:утром|вечером|дн[её]м|ночью|в\\s+обед|к\\s+обеду|после\\s+обеда|с\\s+утра|с\\s+вечера|" +
@@ -195,7 +196,7 @@ internal object CalendarCommandParser {
     }
 
     private fun hasMultipleTimeMentions(message: String): Boolean {
-        val ranges = listOf(explicitTime, clockTime, specialTime)
+        val ranges = listOf(explicitTime, standaloneAmPmTime, clockTime, specialTime)
             .flatMap { pattern -> pattern.findAll(message).map { it.range } }
             .sortedBy { it.first }
         var uniqueMentions = 0
@@ -328,16 +329,20 @@ internal object CalendarCommandParser {
         }
 
         val explicit = explicitTime.find(message)
-        val match = explicit ?: clockTime.find(message) ?: return ParsedTime(null)
-        val hourIndex = 1
-        val minuteIndex = 2
-        val hour = match.groupValues[hourIndex].toIntOrNull() ?: return ParsedTime(null, ambiguous = true)
-        val minute = match.groupValues[minuteIndex].takeIf { it.isNotBlank() }?.toIntOrNull() ?: 0
-        val hasClockMinutes = match.groupValues[minuteIndex].isNotBlank()
-        val suffix = if (explicit != null) match.groupValues[3].lowercase(Locale.ROOT) else ""
+        val amPm = standaloneAmPmTime.find(message)
+        val match = explicit ?: amPm ?: clockTime.find(message) ?: return ParsedTime(null)
+        val hour = match.groupValues[1].toIntOrNull() ?: return ParsedTime(null, ambiguous = true)
+        val minute = if (amPm != null) 0 else {
+            match.groupValues[2].takeIf { it.isNotBlank() }?.toIntOrNull() ?: 0
+        }
+        val suffix = when {
+            explicit != null -> match.groupValues[3].lowercase(Locale.ROOT)
+            amPm != null -> match.groupValues[2].lowercase(Locale.ROOT)
+            else -> ""
+        }
         if (hour !in 0..23 || minute !in 0..59) return ParsedTime(null, ambiguous = true)
 
-        if (!hasClockMinutes && suffix.isBlank() && hour in 1..12) {
+        if (suffix.isBlank() && hour in 1..12) {
             return ParsedTime(null, match.range.first, match.range.last + 1, ambiguous = true)
         }
 
