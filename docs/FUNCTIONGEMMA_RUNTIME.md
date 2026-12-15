@@ -5,7 +5,7 @@ This note describes the current on-device runtime integration. The dataset and f
 ## Requirements
 
 - Android app build: JDK 17, Android SDK 36.
-- LiteRT-LM Android dependency: com.google.ai.edge.litertlm:litertlm-android:0.20.2.
+- LiteRT-LM Android dependency: com.google.ai.edge.litertlm:litertlm-android:0.20.1.
 - Kotlin Gradle plugin: 2.5.0 (needed for the current LiteRT-LM Kotlin metadata).
 - A model exported in LiteRT-LM .litertlm format.
 
