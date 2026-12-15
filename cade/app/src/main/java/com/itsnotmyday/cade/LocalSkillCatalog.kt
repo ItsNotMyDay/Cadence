@@ -77,6 +77,47 @@ object LocalSkillCatalog {
 
     fun skillIds(): Set<String> = byId.keys
 
+    /**
+     * Lightweight candidate filtering before inference. It does not choose an
+     * action; FunctionGemma still selects the exact function and arguments.
+     * Unknown or conversational requests are handed to the Gateway directly.
+     */
+    fun selectCandidateSkills(userMessage: String): Set<String> {
+        val text = userMessage.lowercase()
+        val selected = linkedSetOf<String>()
+
+        if (listOf(
+                "замет", "задач", "календар", "событи", "встреч", "будильник", "таймер",
+                "напомин", "запланир", "поставь", "перенеси", "отмени", "удали", "запиши"
+            ).any { it in text }) selected += "organizer"
+
+        if (listOf(
+                "позвон", "набери", "вызови", "контакт", "номер телефон", "поделись", "отправь текст"
+            ).any { it in text }) selected += "communication"
+
+        if (listOf(
+                "фонар", "вспышк", "яркост", "громк", "тише", "громче", "звук", "беззвуч",
+                "wi-fi", "wifi", "вайфай", "вай-фай", "блютуз", "bluetooth", "системные настройки"
+            ).any { it in text }) selected += "device_control"
+
+        if (listOf(
+                "где я", "мое местополож", "моё местополож", "координат", "на карте", "покажи на карте",
+                "маршрут", "навигац"
+            ).any { it in text }) selected += "navigation"
+
+        if (listOf(
+                "батар", "заряд", "аккумулятор", "свободной памяти", "свободно места", "хранилищ",
+                "сколько памяти", "какой телефон", "модель телефона", "версия android", "энергосбереж"
+            ).any { it in text }) selected += "device_status"
+
+        if (listOf(
+                "открой", "запусти", "включи приложение", "открой приложение", "открой youtube",
+                "открой камеру", "сделай фото", "список приложений"
+            ).any { it in text }) selected += "media"
+
+        return selected
+    }
+
     fun findSkill(id: String): LocalSkill? = byId[id]
 
     fun skillForTool(toolName: String): String? = toolToSkill[toolName]
