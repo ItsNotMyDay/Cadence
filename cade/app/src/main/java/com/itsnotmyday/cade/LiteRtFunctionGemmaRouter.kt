@@ -6,8 +6,11 @@ import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.OpenApiTool
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.ToolChoice
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.tool
 import kotlinx.coroutines.CancellationException
@@ -39,6 +42,7 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
 
     fun isReady(context: Context): Boolean = LocalModelStore.isInstalled(context)
 
+    @OptIn(ExperimentalApi::class)
     override suspend fun route(
         userMessage: String,
         availableSkills: Set<String>,
@@ -87,32 +91,74 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
 
         onStatus("Подготавливаю схемы Google Mobile Actions…")
         val tools = buildToolProviders(mobileActionTools)
+        check(tools.size == mobileActionTools.size) {
+            "Не все выбранные Mobile Actions удалось зарегистрировать в LiteRT-LM."
+        }
+        check(tools.isNotEmpty()) { "Для FunctionGemma не зарегистрировано ни одного инструмента." }
+
         val modelMessage = FunctionGemmaMobileActionsAdapter.toModelMessage(userMessage, mobileActionTools)
-        onStatus("Преобразую команду в формат Mobile Actions…")
+        val requiresToolCall = candidateTools.size == 1 &&
+            FunctionGemmaMobileActionsAdapter.requiresToolCall(mobileActionTools)
+        onStatus(
+            if (requiresToolCall) "Инструмент найден; включаю обязательный вызов без передачи Gateway…"
+            else "Преобразую команду в формат Mobile Actions…"
+        )
         val systemPrompt = if ("create_calendar_event" in candidateTools) {
             ROUTER_SYSTEM_PROMPT + "\nCurrent date and time given in YYYY-MM-DDTHH:MM:SS format: " +
                 java.time.LocalDateTime.now().withNano(0).toString()
         } else {
             ROUTER_SYSTEM_PROMPT
         }
-        val conversation = withContext(Dispatchers.IO) {
-            activeEngine.createConversation(
-                ConversationConfig(
-                    systemInstruction = Contents.of(systemPrompt),
-                    tools = tools,
-                    samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.1),
-                    automaticToolCalling = false,
-                    maxOutputToken = MAX_ROUTE_TOKENS
+
+        // LiteRT-LM reads this flag when a Conversation is created.
+        // Restore the process-wide value immediately after creation.
+        val previousConstrainedDecoding = ExperimentalFlags.enableConversationConstrainedDecoding
+        ExperimentalFlags.enableConversationConstrainedDecoding = requiresToolCall
+        val conversation = try {
+            withContext(Dispatchers.IO) {
+                activeEngine.createConversation(
+                    ConversationConfig(
+                        // FunctionGemma's built-in template renders systemInstruction
+                        // as the <start_of_turn>developer message and appends tool declarations.
+                        systemInstruction = Contents.of(systemPrompt),
+                        tools = tools,
+                        samplerConfig = SamplerConfig(topK = 64, topP = 0.95, temperature = 0.0),
+                        automaticToolCalling = false,
+                        maxOutputToken = MAX_ROUTE_TOKENS
+                    )
                 )
-            )
+            }
+        } finally {
+            ExperimentalFlags.enableConversationConstrainedDecoding = previousConstrainedDecoding
         }
+
+        android.util.Log.d(
+            "FunctionGemmaRouter",
+            "Registered tools=" + mobileActionTools.sorted() +
+                ", requiredCall=" + requiresToolCall +
+                ", inputChars=" + modelMessage.length
+        )
 
         try {
             onStatus("FunctionGemma анализирует команду…")
             val result = withContext(Dispatchers.IO) {
-                conversation.sendMessage(modelMessage, maxOutputToken = MAX_ROUTE_TOKENS)
+                conversation.sendMessage(
+                    modelMessage,
+                    maxOutputToken = MAX_ROUTE_TOKENS,
+                    toolChoice = if (requiresToolCall) ToolChoice.Required else null
+                )
             }
             if (result.toolCalls.isEmpty()) {
+                android.util.Log.w(
+                    "FunctionGemmaRouter",
+                    "No tool call returned; requiredCall=" + requiresToolCall
+                )
+                if (requiresToolCall) {
+                    onStatus("FunctionGemma не сформировала вызов, хотя он был обязателен. Gateway не вызываю.")
+                    return@withLock LocalRouteDecision.Clarify(
+                        "Не удалось сформировать локальный вызов действия. Повтори команду короче."
+                    )
+                }
                 onStatus("Локальная модель не выбрала действие.")
                 return@withLock LocalRouteDecision.NoToolCall
             }
@@ -316,11 +362,11 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
         return compact
     }
 
-    private const val ROUTER_SYSTEM_PROMPT = """
-You are a model that can do function calling with the following functions.
-Call the function that best matches the request. Do not answer in prose.
-Use only the provided function names and parameter schemas.
-"""
+    // Exact developer instruction used by Google's FunctionGemma examples.
+    // LiteRT-LM's FunctionGemma template emits it as the developer turn and
+    // appends the registered function declarations in the same turn.
+    private const val ROUTER_SYSTEM_PROMPT =
+        "You are a model that can do function calling with the following functions"
 }
 
 
@@ -340,8 +386,22 @@ private object FunctionGemmaMobileActionsAdapter {
         "create_calendar_event"
     )
 
+    private val forceCallTools = setOf(
+        "torch_on",
+        "torch_off",
+        "open_wifi_panel",
+        "open_map"
+    )
+
     fun supportedTools(candidateTools: Set<String>): Set<String> =
         candidateTools.intersect(supportedInternalTools)
+
+    /**
+     * Force a call only for explicit, deterministic local actions.
+     * Calendar date extraction remains unconstrained until verified on-device.
+     */
+    fun requiresToolCall(tools: Set<String>): Boolean =
+        tools.size == 1 && tools.single() in forceCallTools
 
     fun toModelMessage(userMessage: String, tools: Set<String>): String {
         return when {
