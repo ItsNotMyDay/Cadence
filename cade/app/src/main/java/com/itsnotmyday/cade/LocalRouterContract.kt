@@ -41,9 +41,18 @@ object LocalRouterContract {
             if (name.isBlank()) continue
             val rawArgs = function.opt("arguments")
             val args = when (rawArgs) {
-                is JSONObject -> rawArgs
-                is String -> runCatching { JSONObject(rawArgs) }.getOrElse { JSONObject() }
-                else -> JSONObject()
+                is JSONObject -> JSONObject(rawArgs.toString())
+                is String -> try {
+                    JSONObject(rawArgs)
+                } catch (_: Exception) {
+                    return LocalRouteDecision.Clarify(
+                        "Не удалось разобрать аргументы локальной функции «$name». Повтори запрос."
+                    )
+                }
+                null, JSONObject.NULL -> JSONObject()
+                else -> return LocalRouteDecision.Clarify(
+                    "Аргументы локальной функции «$name» имеют неподдерживаемый формат."
+                )
             }
             if (name == HANDOFF_TOOL_NAME) {
                 if (handoff != null || parsed.isNotEmpty() || toolCalls.length() != 1) {
