@@ -373,9 +373,18 @@ private fun CadeApp(
     val localToolPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val prompt = pendingToolPermissionPrompt
         pendingToolPermissionPrompt = null
-        val missing = pendingToolPermissions.filter {
-            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
-        }
+        val locationGranted =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val missing = pendingToolPermissions.filter { permission ->
+            if (permission == Manifest.permission.ACCESS_COARSE_LOCATION ||
+                permission == Manifest.permission.ACCESS_FINE_LOCATION
+            ) {
+                !locationGranted
+            } else {
+                ContextCompat.checkSelfPermission(context, permission) != PackageManager.PERMISSION_GRANTED
+            }
+        }.distinct()
         pendingToolPermissions = emptyList()
         if (prompt != null && missing.isEmpty()) {
             approvedToolPermissionPrompt = prompt
