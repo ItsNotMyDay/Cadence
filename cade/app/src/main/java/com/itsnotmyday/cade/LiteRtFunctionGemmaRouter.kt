@@ -90,7 +90,8 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
         val modelMessage = FunctionGemmaMobileActionsAdapter.toModelMessage(userMessage, mobileActionTools)
         onStatus("Преобразую команду в формат Mobile Actions…")
         val systemPrompt = if ("create_calendar_event" in candidateTools) {
-            ROUTER_SYSTEM_PROMPT + "\\nCurrent local date and time: " + java.time.LocalDateTime.now().toString()
+            ROUTER_SYSTEM_PROMPT + "\nCurrent date and time given in YYYY-MM-DDTHH:MM:SS format: " +
+                java.time.LocalDateTime.now().withNano(0).toString()
         } else {
             ROUTER_SYSTEM_PROMPT
         }
