@@ -987,12 +987,20 @@ private fun CadeApp(
                                     }
                                 }
                             }
+                            LiteRtFunctionGemmaRouter.release()
                             CadeResponseService.clear(context)
                             withContext(Dispatchers.IO) { CadeDataCleaner.clearLocal(context) }
                             endpoint = ""
                             apiKey = ""
                             model = ""
                             models = emptyList()
+                            localRouterEnabled = false
+                            localModelUrl = ""
+                            localModelToken = ""
+                            localModelStatus = "Модель не установлена"
+                            localModelPrefsClear@ run {
+                                localRouterPrefs.edit().clear().apply()
+                            }
                             memoryEnabled = false
                             memorySyncEnabled = false
                             wakeWhenMinimized = false
