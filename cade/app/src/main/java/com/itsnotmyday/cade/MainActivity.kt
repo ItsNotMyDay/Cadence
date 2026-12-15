@@ -346,6 +346,9 @@ private fun CadeApp(
     var pendingCalendarPermissionPrompt by remember { mutableStateOf<String?>(null) }
     var pendingCalendarNeedsWrite by remember { mutableStateOf(false) }
     var approvedCalendarPermissionPrompt by remember { mutableStateOf<String?>(null) }
+    var pendingToolPermissionPrompt by remember { mutableStateOf<String?>(null) }
+    var pendingToolPermissions by remember { mutableStateOf(emptyList<String>()) }
+    var approvedToolPermissionPrompt by remember { mutableStateOf<String?>(null) }
     val callPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val prompt = pendingCallPermissionPrompt
         pendingCallPermissionPrompt = null
@@ -357,6 +360,20 @@ private fun CadeApp(
         } else if (prompt != null) {
             errorMessage = "Для звонка нужны разрешения на телефонные вызовы" +
                 if (pendingCallNeedsContacts) " и чтение контактов." else "."
+        }
+    }
+
+    val localToolPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        val prompt = pendingToolPermissionPrompt
+        pendingToolPermissionPrompt = null
+        val missing = pendingToolPermissions.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        pendingToolPermissions = emptyList()
+        if (prompt != null && missing.isEmpty()) {
+            approvedToolPermissionPrompt = prompt
+        } else if (prompt != null) {
+            errorMessage = "Не выданы необходимые разрешения Android. Проверь раздел «Разрешения Android» в настройках Cade."
         }
     }
 
@@ -409,6 +426,13 @@ private fun CadeApp(
             listOf("измени", "изменить", "поменяй", "поменять", "перенеси", "перенести", "сдвинь",
                 "передвинь", "обнови", "редактируй", "отредактируй", "удали", "удалить", "убери",
                 "отмени", "отменить", "сотри").any { it in normalizedCallPrompt }
+        val reminderWriteRequest = "напомин" in normalizedCallPrompt && listOf(
+            "напомни", "напомнить", "создай", "добавь", "поставь", "запланируй", "обнови", "измени", "перенеси"
+        ).any { it in normalizedCallPrompt }
+        val locationRequest = listOf(
+            "где я", "местополож", "геопозиц", "координат", "найди меня", "где находится телефон"
+        ).any { it in normalizedCallPrompt }
+        val bluetoothRequest = listOf("блютуз", "bluetooth").any { it in normalizedCallPrompt }
         val calendarRequest = createsCalendarEvent || changesCalendarEvent
         val mentionsCalendarData = listOf("календар", "событи", "встреч", "мои планы", "что запланировано").any {
             it in normalizedCallPrompt
@@ -418,6 +442,29 @@ private fun CadeApp(
             "просмотр", "мои планы", "что запланировано", "на сегодня", "на завтра"
         ).any { it in normalizedCallPrompt }
         val calendarAccessRequest = calendarRequest || calendarReadRequest
+        val localToolPermissions = buildList {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                reminderWriteRequest &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) add(Manifest.permission.POST_NOTIFICATIONS)
+            if (locationRequest &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+            }
+            if (bluetoothRequest && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+            ) add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        if (localToolPermissions.isNotEmpty()) {
+            pendingToolPermissionPrompt = prompt
+            pendingToolPermissions = localToolPermissions
+            context.stopService(Intent(context, WakeWordService::class.java))
+            localToolPermissionLauncher.launch(localToolPermissions.toTypedArray())
+            return@submit
+        }
         val needCalendarRead = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED
         val needCalendarWrite = calendarRequest &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED
@@ -531,6 +578,11 @@ private fun CadeApp(
     LaunchedEffect(approvedCalendarPermissionPrompt) {
         val prompt = approvedCalendarPermissionPrompt ?: return@LaunchedEffect
         approvedCalendarPermissionPrompt = null
+        submitMessage(prompt)
+    }
+    LaunchedEffect(approvedToolPermissionPrompt) {
+        val prompt = approvedToolPermissionPrompt ?: return@LaunchedEffect
+        approvedToolPermissionPrompt = null
         submitMessage(prompt)
     }
     LaunchedEffect(busy, queuedVoiceMessage) {
