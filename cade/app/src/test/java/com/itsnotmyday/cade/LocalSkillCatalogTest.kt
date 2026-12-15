@@ -42,4 +42,16 @@ class LocalSkillCatalogTest {
         assertTrue("media" in skills)
         assertTrue("open_app" in LocalSkillCatalog.toolNamesFor(skills))
     }
+
+    @Test
+    fun deviceStatusQuestionsExposeReadOnlyTools() {
+        val flashlightSkills = LocalSkillCatalog.selectCandidateSkills("Проверь, включён ли фонарик")
+        assertTrue("torch_status" in LocalSkillCatalog.toolNamesFor(flashlightSkills))
+
+        val wifiSkills = LocalSkillCatalog.selectCandidateSkills("Какой сейчас статус Wi-Fi?")
+        assertTrue("get_wifi_status" in LocalSkillCatalog.toolNamesFor(wifiSkills))
+
+        val bluetoothSkills = LocalSkillCatalog.selectCandidateSkills("Проверь состояние Bluetooth")
+        assertTrue("get_bluetooth_status" in LocalSkillCatalog.toolNamesFor(bluetoothSkills))
+    }
 }
