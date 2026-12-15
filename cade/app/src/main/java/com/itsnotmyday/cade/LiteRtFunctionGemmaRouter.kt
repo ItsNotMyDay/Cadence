@@ -44,21 +44,26 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
 
     override suspend fun route(
         userMessage: String,
-        availableSkills: Set<String>
+        availableSkills: Set<String>,
+        onStatus: (String) -> Unit
     ): LocalRouteDecision = mutex.withLock {
+        onStatus("Проверяю доступность локальной модели…")
         val context = appContext ?: return@withLock LocalRouteDecision.NoToolCall
         val modelPath = LocalModelStore.modelPath(context)
             ?: return@withLock LocalRouteDecision.NoToolCall
 
+        onStatus("Подбираю подходящие инструменты…")
         val candidateSkills = LocalSkillCatalog.selectCandidateSkills(userMessage)
             .intersect(availableSkills)
         if (candidateSkills.isEmpty()) {
+            onStatus("Подходящего локального инструмента не нашёл — передаю запрос старшей модели…")
             return@withLock LocalRouteDecision.HandoffToGateway(
                 reason = "The request does not match a supported local Android skill.",
                 requiresDeviceContext = false
             )
         }
 
+        onStatus("Запускаю FunctionGemma на телефоне…")
         val activeEngine = try {
             ensureEngine(context, modelPath)
         } catch (cancelled: CancellationException) {
@@ -70,6 +75,7 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
             )
         }
 
+        onStatus("Подготавливаю список локальных действий…")
         val tools = buildToolProviders(candidateSkills)
         val currentDateTime = ZonedDateTime.now()
         val temporalContext = currentDateTime.format(
@@ -91,11 +97,16 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
         }
 
         try {
+            onStatus("FunctionGemma анализирует команду…")
             val result = withContext(Dispatchers.IO) {
                 conversation.sendMessage(userMessage, maxOutputToken = MAX_ROUTE_TOKENS)
             }
-            if (result.toolCalls.isEmpty()) return@withLock LocalRouteDecision.NoToolCall
+            if (result.toolCalls.isEmpty()) {
+                onStatus("Локальная модель не выбрала действие.")
+                return@withLock LocalRouteDecision.NoToolCall
+            }
 
+            onStatus("Проверяю выбранные инструменты…")
             val calls = JSONArray()
             result.toolCalls.forEach { call ->
                 calls.put(
@@ -108,7 +119,14 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
                         )
                 )
             }
-            LocalRouterContract.parseToolCalls(calls)
+            val decision = LocalRouterContract.parseToolCalls(calls)
+            when (decision) {
+                is LocalRouteDecision.ExecuteLocal -> onStatus("Локальное действие выбрано — готовлю выполнение…")
+                is LocalRouteDecision.Clarify -> onStatus("Нужно уточнить параметры действия…")
+                is LocalRouteDecision.HandoffToGateway -> onStatus("Локальная модель решила передать запрос старшей…")
+                LocalRouteDecision.NoToolCall -> onStatus("Локальная модель не выбрала действие.")
+            }
+            decision
         } finally {
             withContext(Dispatchers.IO) { conversation.close() }
         }
