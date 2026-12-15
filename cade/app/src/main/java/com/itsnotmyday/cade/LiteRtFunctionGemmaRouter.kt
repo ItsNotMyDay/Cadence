@@ -76,7 +76,7 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
             activeEngine.createConversation(
                 ConversationConfig(
                     systemInstruction = Contents.of(
-                        ROUTER_SYSTEM_PROMPT + "\\nТекущие дата и время телефона: " + temporalContext +
+                        ROUTER_SYSTEM_PROMPT + "\nТекущие дата и время телефона: " + temporalContext +
                             ". Используй их для понимания относительных дат, например «сегодня» и «завтра»."
                     ),
                     tools = tools,
