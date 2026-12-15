@@ -53,6 +53,11 @@ object LocalRouterContract {
                 }
                 handoff = args
             } else {
+                if (handoff != null) {
+                    return LocalRouteDecision.Clarify(
+                        "Локальный маршрутизатор смешал передачу Gateway с Android-действиями. Повтори запрос одним маршрутом."
+                    )
+                }
                 if (!LocalSkillCatalog.isAndroidTool(name)) {
                     return LocalRouteDecision.Clarify("Локальный маршрутизатор выбрал неизвестный инструмент «$name».")
                 }
