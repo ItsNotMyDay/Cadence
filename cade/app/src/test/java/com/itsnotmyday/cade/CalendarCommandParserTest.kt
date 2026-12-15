@@ -94,6 +94,8 @@ class CalendarCommandParserTest {
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра на два часа", now))
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра с 15:00 до 16:30", now))
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра до 16:00", now))
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра в три часа", now))
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра в половине четвертого", now))
     }
 
     @Test
