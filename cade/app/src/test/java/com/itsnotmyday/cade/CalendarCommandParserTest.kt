@@ -68,6 +68,8 @@ class CalendarCommandParserTest {
     fun refusesAmbiguousClockTime() {
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра в 9", now))
         assertNull(CalendarCommandParser.parse("Add meeting with Alice tomorrow at 3:30", now))
+        val explicit24Hour = CalendarCommandParser.parse("Добавь встречу с Аней завтра в 10:00", now)
+        assertEquals(LocalTime.of(10, 0), explicit24Hour?.time)
     }
 
     @Test
