@@ -1,0 +1,133 @@
+package com.itsnotmyday.cade
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class LocalToolCall(
+    val name: String,
+    val arguments: JSONObject
+)
+
+sealed class LocalRouteDecision {
+    data class ExecuteLocal(val calls: List<LocalToolCall>) : LocalRouteDecision()
+    data class HandoffToGateway(val reason: String, val requiresDeviceContext: Boolean) : LocalRouteDecision()
+    data class Clarify(val question: String) : LocalRouteDecision()
+    data object NoToolCall : LocalRouteDecision()
+}
+
+/**
+ * Stable boundary between an on-device FunctionGemma router and the existing
+ * Gateway chat-completion path. This contract intentionally contains no model
+ * runtime: the on-device inference engine will be connected in a later step.
+ */
+object LocalRouterContract {
+    const val PROTOCOL_NAME = "cade-local-router"
+    const val PROTOCOL_VERSION = 1
+    const val HANDOFF_TOOL_NAME = "handoff_to_gateway"
+
+    fun parseToolCalls(toolCalls: JSONArray): LocalRouteDecision {
+        if (toolCalls.length() == 0) return LocalRouteDecision.NoToolCall
+
+        val parsed = mutableListOf<LocalToolCall>()
+        var handoff: JSONObject? = null
+
+        for (index in 0 until toolCalls.length()) {
+            val call = toolCalls.optJSONObject(index) ?: continue
+            val function = call.optJSONObject("function") ?: call
+            val name = function.optString("name").trim()
+            if (name.isBlank()) continue
+            val rawArgs = function.opt("arguments")
+            val args = when (rawArgs) {
+                is JSONObject -> rawArgs
+                is String -> runCatching { JSONObject(rawArgs) }.getOrElse { JSONObject() }
+                else -> JSONObject()
+            }
+            if (name == HANDOFF_TOOL_NAME) {
+                if (handoff != null || parsed.isNotEmpty() || toolCalls.length() != 1) {
+                    return LocalRouteDecision.Clarify(
+                        "Локальный маршрутизатор вернул смешанный вызов действий и передачи Gateway. Повтори запрос одним маршрутом."
+                    )
+                }
+                handoff = args
+            } else {
+                if (!LocalSkillCatalog.isAndroidTool(name)) {
+                    return LocalRouteDecision.Clarify("Локальный маршрутизатор выбрал неизвестный инструмент «$name».")
+                }
+                parsed += LocalToolCall(name, args)
+            }
+        }
+
+        handoff?.let {
+            val reason = it.optString("reason").trim()
+            if (reason.isBlank()) {
+                return LocalRouteDecision.Clarify("Уточни, почему запрос нужно передать большой модели.")
+            }
+            return LocalRouteDecision.HandoffToGateway(
+                reason = reason,
+                requiresDeviceContext = it.optBoolean("requires_device_context", false)
+            )
+        }
+        return if (parsed.isEmpty()) LocalRouteDecision.NoToolCall
+        else LocalRouteDecision.ExecuteLocal(parsed)
+    }
+
+    /**
+     * Envelope for a local-to-Gateway handoff. The caller should preserve the
+     * user's original text and use the existing configured Gateway endpoint,
+     * key and conversation history; never send local secrets or raw permissions.
+     */
+    fun createGatewayHandoff(
+        originalUserMessage: String,
+        reason: String,
+        conversationHistory: JSONArray,
+        deviceContext: JSONArray? = null
+    ): JSONObject = JSONObject()
+        .put("protocol", PROTOCOL_NAME)
+        .put("version", PROTOCOL_VERSION)
+        .put("route", "gateway")
+        .put("user_message", originalUserMessage)
+        .put("reason", reason)
+        .put("history", conversationHistory)
+        .put("device_context", deviceContext ?: JSONArray())
+
+}
+
+/**
+ * Shared executor used by both the existing Gateway tool loop and the future
+ * local FunctionGemma loop. All Android permission checks, confirmations and
+ * actual system calls remain in the native application.
+ */
+object LocalActionExecutor {
+    suspend fun execute(
+        context: Context,
+        toolName: String,
+        arguments: JSONObject,
+        confirmAction: suspend (String) -> Boolean
+    ): String {
+        if (!LocalSkillCatalog.isAndroidTool(toolName)) {
+            return "Неизвестный локальный инструмент «$toolName»."
+        }
+        val confirmation = AndroidToolRegistry.confirmationPrompt(context, toolName, arguments)
+        if (confirmation != null && !confirmAction(confirmation)) {
+            return "Пользователь отклонил действие. Никаких изменений не выполнено."
+        }
+        return withContext(Dispatchers.IO) {
+            AndroidToolRegistry.execute(context, toolName, arguments)
+        }
+    }
+}
+
+/**
+ * Model runtime adapter to be implemented with the selected on-device
+ * inference backend (LiteRT/MediaPipe). Keeping it as an interface lets the
+ * app compile and continue using Gateway before FunctionGemma is installed.
+ */
+interface LocalIntentRouter {
+    suspend fun route(
+        userMessage: String,
+        availableSkills: Set<String>
+    ): LocalRouteDecision
+}
