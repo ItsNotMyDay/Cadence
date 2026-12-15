@@ -10,10 +10,11 @@ Status: the native router contract, LiteRT-LM runtime adapter and local-first re
 4. Russian flashlight and Wi-Fi commands are normalized to the short English phrases used by the Mobile Actions task. Map commands are normalized to an English instruction while preserving the destination text. Calendar requests keep the original request and include the current local date and time in the expected ISO format.
 5. LiteRT-LM receives compact schemas matching the Mobile Actions function names, descriptions, property order and parameter shapes.
 6. The system instruction is the exact FunctionGemma developer prompt. LiteRT-LM's FunctionGemma template renders it as a developer turn and appends the function declarations to that same turn.
-7. For an explicit single-action flashlight, Wi-Fi-settings or map request, Cade enables constrained decoding and sends `ToolChoice.Required`. The model must return one of the registered functions instead of answering in plain text. The flag is restored immediately after conversation creation.
-8. The local model returns structured function calls. Automatic tool execution in LiteRT-LM is disabled.
-9. Cade maps Google's function names back to native tool names, validates every call, then executes through LocalActionExecutor / AndroidToolRegistry. Existing Android permissions and confirmations remain in force.
-10. If the router hands off, returns no function for an unconstrained request, or cannot load the model, Cade falls back to the existing Gateway chat-completions path. If a required local call is missing, Cade returns a local retry message instead of silently forwarding that explicit action to Gateway.
+7. The app does not enable LiteRT-LM constrained decoding or pass `ToolChoice.Required`: the packaged Android runtime reports that LLGuidance/FST constraints are unavailable. FunctionGemma therefore makes normal unconstrained function predictions from the registered declarations.
+8. If FunctionGemma returns no call or inference fails for a single unambiguous flashlight, Wi-Fi-settings or map command, Cade uses a narrow deterministic local fallback. Map fallback requires a non-empty extracted destination. These calls still pass through LocalActionExecutor and its native permission/confirmation checks.
+9. The local model returns structured function calls. Automatic tool execution in LiteRT-LM is disabled.
+10. Cade maps Google's function names back to native tool names, validates every call, then executes through LocalActionExecutor / AndroidToolRegistry. Existing Android permissions and confirmations remain in force.
+11. Unsupported actions and general questions continue to the existing Gateway chat-completions path.
 
 The router sees the latest user message only at this stage. Conversation-aware references, multi-step device-context collection and confidence calibration are future improvements.
 
