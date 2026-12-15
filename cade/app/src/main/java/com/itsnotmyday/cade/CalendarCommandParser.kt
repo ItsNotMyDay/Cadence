@@ -72,6 +72,7 @@ internal object CalendarCommandParser {
     private val specialTime = Regex("(?iu)\\b(?:в|к|at)\\s+(полдень|полночь|noon|midnight)\\b")
     private val vagueTimeOfDay = Regex(
         "(?iu)\\b(?:утром|вечером|дн[её]м|ночью|в\\s+обед|к\\s+обеду|после\\s+обеда|с\\s+утра|с\\s+вечера|" +
+            "ближе\\s+к\\s+вечеру|после\\s+работы|до\\s+обеда|в\\s+первой\\s+половине\\s+дня|во\\s+второй\\s+половине\\s+дня|" +
             "in\\s+the\\s+morning|in\\s+the\\s+evening|in\\s+the\\s+afternoon|at\\s+night|at\\s+lunch)\\b"
     )
     private val unsupportedRecurrence = Regex(
@@ -167,7 +168,7 @@ internal object CalendarCommandParser {
         var remainder = message.removeRange(parsedDate.start, parsedDate.end)
         if (hasMultipleTimeMentions(remainder)) return null
 
-        val parsedTime = parseTime(remainder) ?: return null
+        val parsedTime = parseTime(remainder)
         if (parsedTime.ambiguous) return null
         if (parsedTime.time == null && vagueTimeOfDay.containsMatchIn(remainder)) return null
         parsedTime.start?.let { start ->
@@ -324,7 +325,7 @@ internal object CalendarCommandParser {
 
         val explicit = explicitTime.find(message)
         val match = explicit ?: clockTime.find(message) ?: return ParsedTime(null)
-        val hourIndex = if (explicit != null) 1 else 1
+        val hourIndex = 1
         val minuteIndex = 2
         val hour = match.groupValues[hourIndex].toIntOrNull() ?: return ParsedTime(null, ambiguous = true)
         val minute = match.groupValues[minuteIndex].takeIf { it.isNotBlank() }?.toIntOrNull() ?: 0
