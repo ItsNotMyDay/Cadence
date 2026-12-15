@@ -86,9 +86,27 @@ internal object CalendarCommandParser {
     private val trailingConnector = Regex("(?iu)\\s+(?:(?:на|в|к|до|для)\\s+)+$")
     private val whitespace = Regex("\\s+")
 
+    private val eventAfterCreateCommand = Regex(
+        "(?iu)\\b(?:добавь(?:те)?|добавить|создай(?:те)?|создать|запланируй(?:те)?|запланировать|" +
+            "назначь(?:те)?|назначить|поставь(?:те)?|поставить|внеси(?:те)?|внести|schedule|create|add|book)\\s+" +
+            "(?:(?:мне|пожалуйста)\\s+)*(?:(?:в\\s+)?календар[ьяею]\\s+)?" +
+            "(?:событи[еяию]|встреч[уаеи]|мероприят[иея]|совещани[еяею]|звонок|при[её]м|визит|appointment|meeting|event)\\b"
+    )
+    private val addToCalendarCommand = Regex(
+        "(?iu)\\b(?:добавь(?:те)?|добавить|создай(?:те)?|создать|запланируй(?:те)?|запланировать|" +
+            "назначь(?:те)?|назначить|поставь(?:те)?|поставить|внеси(?:те)?|внести|schedule|create|add|book)\\b" +
+            ".{0,80}\\b(?:в\\s+календар[ьяею]|to\\s+(?:my\\s+)?calendar)\\b"
+    )
+    private val nonEventCreateCommand = Regex(
+        "(?iu)\\b(?:добавь(?:те)?|добавить|создай(?:те)?|создать)\\s+(?:мне\\s+)?" +
+            "(?:заметк[а-яё]*|задач[а-яё]*|записк[а-яё]*|список)\\b"
+    )
+
     fun isCreateIntent(message: String): Boolean {
         val normalized = message.replace('ё', 'е')
-        return createVerb.containsMatchIn(normalized) && eventContext.containsMatchIn(normalized)
+        if (nonEventCreateCommand.containsMatchIn(normalized)) return false
+        return eventAfterCreateCommand.containsMatchIn(normalized) ||
+            (createVerb.containsMatchIn(normalized) && addToCalendarCommand.containsMatchIn(normalized))
     }
 
     fun parse(
