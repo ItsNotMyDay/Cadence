@@ -74,6 +74,7 @@ class CalendarCommandParserTest {
     @Test
     fun refusesPastTimedEvent() {
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней сегодня в 09:00", now))
+        assertNull(CalendarCommandParser.parse("Добавь в календарь событие на 10.12.2026", now))
     }
 
     @Test
@@ -94,6 +95,8 @@ class CalendarCommandParserTest {
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра на два часа", now))
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра с 15:00 до 16:30", now))
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра до 16:00", now))
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра между 15:00 и 16:00", now))
+        assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра примерно в 15:00", now))
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра в три часа", now))
         assertNull(CalendarCommandParser.parse("Добавь встречу с Аней завтра в половине четвертого", now))
     }
