@@ -108,10 +108,14 @@ internal object CalendarCommandParser {
     )
 
     private val leadingCommand = Regex(
-        "(?iu)^\\s*(?:пожалуйста\\s+)?(?:добавь(?:те)?|добавить|создай(?:те)?|создать|" +
-            "запланируй(?:те)?|запланировать|запиши(?:те)?|записать|назначь(?:те)?|назначить|поставь(?:те)?|" +
-            "поставить|внеси(?:те)?|внести|schedule|create|add|book)\\s+(?:мне\\s+)?"
+        "(?iu)^\\s*(?:(?:пожалуйста|please)[,;:]?\\s+|(?:could|would)\\s+you\\s+)?" +
+            "(?:(?:я\\s+)?хочу\\s+|мне\\s+(?:нужно|надо)\\s+|можешь\\s+|можете\\s+|" +
+            "i\\s+want\\s+to\\s+|i\\s+need\\s+to\\s+)?" +
+            "(?:добавь(?:те)?|добавить|создай(?:те)?|создать|запланируй(?:те)?|запланировать|" +
+            "запиши(?:те)?|записать|назначь(?:те)?|назначить|поставь(?:те)?|поставить|" +
+            "внеси(?:те)?|внести|schedule|create|add|book)\\s+(?:мне\\s+)?"
     )
+    private val trailingPoliteness = Regex("(?iu)\\s+(?:пожалуйста|please)\\s*$")
     private val calendarFiller = Regex("(?iu)\\b(?:в\\s+)?календар[ьяею]\\b")
     private val leadingConnector = Regex("(?iu)^\\s*(?:(?:на|в|к|до|для)\\s+)+")
     private val trailingConnector = Regex("(?iu)\\s+(?:(?:на|в|к|до|для)\\s+)+$")
@@ -373,6 +377,7 @@ internal object CalendarCommandParser {
                 Regex("(?iu)^(?:событие|мероприятие)\\b\\s*[:,-]?\\s*").replaceFirst(title, "")
             else -> title
         }
+        title = trailingPoliteness.replace(title, "")
         title = whitespace.replace(title, " ").trim(' ', ',', ';', ':', '.', '!', '?', '«', '»', '"', '\'')
         if (title.isBlank()) return ""
         return title.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
