@@ -1124,15 +1124,17 @@ private fun CadeApp(
                     Divider()
                     Text("Разрешения Android", style = MaterialTheme.typography.titleSmall)
                     Text("Каждое разрешение можно выдать отдельно. Cade не включает доступ без твоего действия.", style = MaterialTheme.typography.bodySmall)
-                    val permissionRows = listOf(
-                        Triple(Manifest.permission.POST_NOTIFICATIONS, "Уведомления", 7103),
-                        Triple(Manifest.permission.READ_CONTACTS, "Контакты", 7102),
-                        Triple(Manifest.permission.READ_CALENDAR, "Чтение календаря", 7101),
-                        Triple(Manifest.permission.WRITE_CALENDAR, "Запись в календарь", 7106),
-                        Triple(Manifest.permission.CALL_PHONE, "Телефонные вызовы", 7105),
-                        Triple(Manifest.permission.RECORD_AUDIO, "Микрофон", 7104),
-                        Triple(Manifest.permission.BLUETOOTH_CONNECT, "Устройства поблизости (Bluetooth)", 7108)
-                    )
+                    val permissionRows = buildList {
+                        add(Triple(Manifest.permission.POST_NOTIFICATIONS, "Уведомления", 7103))
+                        add(Triple(Manifest.permission.READ_CONTACTS, "Контакты", 7102))
+                        add(Triple(Manifest.permission.READ_CALENDAR, "Чтение календаря", 7101))
+                        add(Triple(Manifest.permission.WRITE_CALENDAR, "Запись в календарь", 7106))
+                        add(Triple(Manifest.permission.CALL_PHONE, "Телефонные вызовы", 7105))
+                        add(Triple(Manifest.permission.RECORD_AUDIO, "Микрофон", 7104))
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                            add(Triple(Manifest.permission.BLUETOOTH_CONNECT, "Устройства поблизости (Bluetooth)", 7108))
+                        }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             val canWriteSettings = android.provider.Settings.System.canWrite(context)
