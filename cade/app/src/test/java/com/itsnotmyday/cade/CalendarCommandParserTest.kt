@@ -139,6 +139,14 @@ class CalendarCommandParserTest {
     }
 
     @Test
+    fun parsesStandaloneAmPmTimeAndRejectsAmbiguousClockTime() {
+        val draft = CalendarCommandParser.parse("Add meeting with Alice tomorrow 3 pm", now)
+        assertNotNull(draft)
+        assertEquals(LocalTime.of(15, 0), draft?.time)
+        assertNull(CalendarCommandParser.parse("Add meeting with Alice tomorrow at 3:30", now))
+    }
+
+    @Test
     fun supportsEnglishCreateCommand() {
         val draft = CalendarCommandParser.parse("Add meeting with Alice tomorrow at 3 pm", now)
         assertNotNull(draft)
