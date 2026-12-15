@@ -90,7 +90,10 @@ internal object CalendarCommandParser {
         "(?iu)\\b(?:между|between)\\s+\\d{1,2}(?::\\d{2})?\\s+(?:и|and)\\s+\\d{1,2}(?::\\d{2})?\\b"
     )
     private val unsupportedApproximateTime = Regex(
-        "(?iu)\\b(?:после|около|примерно|around|about|after|before)\\s+(?:в\\s+)?\\d{1,2}[:.]\\d{2}\\b"
+        "(?iu)\\b(?:после|около|примерно|приблизительно|around|about|approximately|after|before)\\s+(?:в\\s+)?" +
+            "(?:\\d{1,2}(?::\\d{2})?(?:\\s*(?:час(?:а|ов)?|ч|утра|вечера|дня|ночи|am|pm))?|" +
+            "один|одна|два|две|три|тр[её]х|четыре|четыр[её]х|пять|пят[иь]|шесть|шест[иь]|" +
+            "семь|восемь|девять|десять|одиннадцать|двенадцать)\\b"
     )
     private val unsupportedTimeDeadline = Regex(
         "(?iu)\\b(?:до|by)\\s+\\d{1,2}[:.]\\d{2}\\b"
