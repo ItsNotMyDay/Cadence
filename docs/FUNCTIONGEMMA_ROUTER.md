@@ -30,7 +30,7 @@ Use LocalSkillCatalog.definitionsForSkills(ids) to get OpenAI-compatible functio
 
 The local model calls handoff_to_gateway(reason, requires_device_context) for general questions, explanations, planning, research, unsupported functions or requests that need Strata.
 
-The current implementation preserves the original message and appends the local routing reason as a system turn before continuing through the existing Gateway endpoint, token, model and streaming path. It does not send an unsupported new API envelope to Gateway.
+The current implementation preserves the original conversation and continues through the existing Gateway endpoint, token, model and streaming path. The model-generated handoff reason is not promoted into a system instruction. It does not send an unsupported new API envelope to Gateway.
 
 Mixed handoff and Android calls are rejected. The current first iteration does not yet support a multi-step plan such as “read calendar, then hand the results to Gateway”; it either executes the returned local call set or hands the message to Gateway.
 
