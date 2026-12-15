@@ -4,6 +4,7 @@ Standalone native Android assistant for Cade. It routes supported device actions
 
 ## Current features
 - Native Compose chat, model discovery and streaming chat completions.
+- Optional offline chat with an imported `.litertlm` model; local-only mode does not contact Cade Gateway.
 - Russian speech-to-text input inside the app using Android's speech recognition provider.
 - Text-to-speech playback for assistant responses.
 - Optional foreground wake phrase listener for «Привет, Кэйд» while the app is minimized or the screen is locked.
@@ -23,7 +24,7 @@ Additional device tools include `torch_on/off/status`, `get_volume`, `set_volume
 
 Android remains in control of restricted operations: Wi-Fi is not silently toggled, Bluetooth enablement uses the system confirmation flow, system brightness writes require the special write-settings access, and location requires user-granted location permission. The initial location tool reports the cached last-known fix together with its age and accuracy.
 
-The local-router contract is documented in [FUNCTIONGEMMA_ROUTER.md](../docs/FUNCTIONGEMMA_ROUTER.md), and installation/runtime details are in [FUNCTIONGEMMA_RUNTIME.md](../docs/FUNCTIONGEMMA_RUNTIME.md). Cade includes a LiteRT-LM runtime adapter and a private model manager. A ready-to-run .litertlm checkpoint must be imported or downloaded; raw Hugging Face .safetensors weights are not accepted. The fine-tuning dataset and training workflow are not included yet.
+The local-router contract is documented in [FUNCTIONGEMMA_ROUTER.md](../docs/FUNCTIONGEMMA_ROUTER.md), and installation/runtime details are in [FUNCTIONGEMMA_RUNTIME.md](../docs/FUNCTIONGEMMA_RUNTIME.md). Cade includes a LiteRT-LM runtime adapter and a private model manager. Import a ready-to-run `.litertlm` file; raw Hugging Face `.safetensors` weights are not accepted. Imports are limited by available device storage rather than a fixed 2 GiB ceiling. The optional «Использовать только локальную модель» setting sends the current text conversation directly to the on-device model and never falls back to Gateway. This first version supports text-only local replies; Android tool execution and image input remain unavailable in that mode. The local-only chat path can use general LiteRT-LM conversational checkpoints such as Gemma 4 E2B; the FunctionGemma mobile-action router remains a separate setting.
 
 Cade exposes native tools to models that support OpenAI-compatible function/tool calling:
 

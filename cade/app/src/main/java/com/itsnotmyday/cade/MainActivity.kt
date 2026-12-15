@@ -211,6 +211,7 @@ private fun CadeApp(
     var models by remember { mutableStateOf(listOf<String>()) }
     val localRouterPrefs = remember { context.getSharedPreferences(LocalModelStore.PREFS_NAME, Context.MODE_PRIVATE) }
     var localRouterEnabled by remember { mutableStateOf(localRouterPrefs.getBoolean(LocalModelStore.KEY_ENABLED, false)) }
+    var localOnlyEnabled by remember { mutableStateOf(localRouterPrefs.getBoolean(LocalModelStore.KEY_LOCAL_ONLY, false)) }
     var localModelStatus by remember { mutableStateOf(LocalModelStore.modelStatus(context)) }
     var localModelBusy by remember { mutableStateOf(false) }
     var permissionStates by remember { mutableStateOf(loadPermissionStates(context)) }
@@ -250,7 +251,7 @@ private fun CadeApp(
             else null
         )
     }
-    var settings by remember { mutableStateOf(endpoint.isBlank()) }
+    var settings by remember { mutableStateOf(endpoint.isBlank() && !localOnlyEnabled) }
     var menu by remember { mutableStateOf(false) }
     var historySearch by remember { mutableStateOf("") }
     var historyChats by remember { mutableStateOf(CadeMemoryStore.listConversations(context)) }
@@ -269,8 +270,12 @@ private fun CadeApp(
                 localModelStatus = LocalModelStore.modelStatus(context)
                 val installed = LocalModelStore.isInstalled(context)
                 localRouterEnabled = installed && localRouterPrefs.getBoolean(LocalModelStore.KEY_ENABLED, false)
+                localOnlyEnabled = installed && localRouterPrefs.getBoolean(LocalModelStore.KEY_LOCAL_ONLY, false)
                 if (!installed) {
-                    localRouterPrefs.edit().putBoolean(LocalModelStore.KEY_ENABLED, false).apply()
+                    localRouterPrefs.edit()
+                        .putBoolean(LocalModelStore.KEY_ENABLED, false)
+                        .putBoolean(LocalModelStore.KEY_LOCAL_ONLY, false)
+                        .apply()
                 }
             }
         }
@@ -396,7 +401,7 @@ private fun CadeApp(
         val calendarRequest = createsCalendarEvent || changesCalendarEvent
         val needCalendarRead = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED
         val needCalendarWrite = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED
-        if (calendarRequest && (needCalendarRead || needCalendarWrite)) {
+        if (!localOnlyEnabled && calendarRequest && (needCalendarRead || needCalendarWrite)) {
             pendingCalendarPermissionPrompt = prompt
             val permissions = buildList {
                 if (needCalendarRead) add(Manifest.permission.READ_CALENDAR)
@@ -407,9 +412,9 @@ private fun CadeApp(
             return@submit
         }
         val hasPendingNumberChoice = AndroidToolRegistry.hasPendingCallSelection(context)
-        val needPhonePermission = (explicitCall || hasPendingNumberChoice) &&
+        val needPhonePermission = !localOnlyEnabled && (explicitCall || hasPendingNumberChoice) &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED
-        val needContactsPermission = explicitCall && !hasDirectNumber &&
+        val needContactsPermission = !localOnlyEnabled && explicitCall && !hasDirectNumber &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED
         if (needPhonePermission || needContactsPermission) {
             pendingCallPermissionPrompt = prompt
@@ -1031,6 +1036,7 @@ private fun CadeApp(
                             model = ""
                             models = emptyList()
                             localRouterEnabled = false
+                            localOnlyEnabled = false
                             localModelStatus = "Модель не установлена"
                             localRouterPrefs.edit().clear().apply()
                             permissionStates = loadPermissionStates(context)
@@ -1209,12 +1215,30 @@ private fun CadeApp(
                         Text("Локальная маршрутизация", modifier = Modifier.weight(1f))
                         Switch(
                             checked = localRouterEnabled,
-                            enabled = LocalModelStore.isInstalled(context) && !localModelBusy,
+                            enabled = LocalModelStore.isInstalled(context) && !localModelBusy && !localOnlyEnabled,
                             onCheckedChange = { enabled ->
                                 localRouterEnabled = enabled
                                 localRouterPrefs.edit().putBoolean(LocalModelStore.KEY_ENABLED, enabled).apply()
                                 if (!enabled) scope.launch { LiteRtFunctionGemmaRouter.release() }
                             }
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Использовать только локальную модель", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = localOnlyEnabled,
+                            enabled = LocalModelStore.isInstalled(context) && !localModelBusy,
+                            onCheckedChange = { enabled ->
+                                localOnlyEnabled = enabled
+                                localRouterPrefs.edit().putBoolean(LocalModelStore.KEY_LOCAL_ONLY, enabled).apply()
+                            }
+                        )
+                    }
+                    if (localOnlyEnabled) {
+                        Text(
+                            "Запросы обрабатываются на телефоне без Gateway. В этом режиме доступны текстовые ответы; Android-инструменты и обработка фото пока не используются.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     if (localModelBusy) {
@@ -1237,7 +1261,7 @@ private fun CadeApp(
                                     context.startActivity(
                                         Intent(
                                             Intent.ACTION_VIEW,
-                                            Uri.parse("https://huggingface.co/litert-community/functiongemma-270m-ft-mobile-actions")
+                                            Uri.parse("https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm")
                                         )
                                     )
                                 }.onFailure {
@@ -1371,19 +1395,24 @@ private fun CadeApp(
                         voiceStatus = "Голосовой вызов выключен"
                     }
                     scope.launch {
-                        try {
-                            models = withContext(Dispatchers.IO) {
-                                val req = Request.Builder().url(endpoint.trimEnd('/') + "/models").header("Authorization", "Bearer " + apiKey).build()
-                                client.newCall(req).execute().use { res ->
-                                    if (!res.isSuccessful) error("Не удалось получить модели: HTTP " + res.code)
-                                    val data = JSONObject(res.body?.string().orEmpty()).optJSONArray("data") ?: JSONArray()
-                                    (0 until data.length()).mapNotNull { data.optJSONObject(it)?.optString("id")?.takeIf(String::isNotBlank) }
-                                }
-                            }
-                            if (model.isBlank() || model !in models) model = models.firstOrNull().orEmpty()
-                            prefs.edit().putString("model", model).apply()
+                        if (localOnlyEnabled) {
+                            models = emptyList()
                             errorMessage = null
-                        } catch (e: Throwable) { errorMessage = e.message ?: "Ошибка подключения" }
+                        } else {
+                            try {
+                                models = withContext(Dispatchers.IO) {
+                                    val req = Request.Builder().url(endpoint.trimEnd('/') + "/models").header("Authorization", "Bearer " + apiKey).build()
+                                    client.newCall(req).execute().use { res ->
+                                        if (!res.isSuccessful) error("Не удалось получить модели: HTTP " + res.code)
+                                        val data = JSONObject(res.body?.string().orEmpty()).optJSONArray("data") ?: JSONArray()
+                                        (0 until data.length()).mapNotNull { data.optJSONObject(it)?.optString("id")?.takeIf(String::isNotBlank) }
+                                    }
+                                }
+                                if (model.isBlank() || model !in models) model = models.firstOrNull().orEmpty()
+                                prefs.edit().putString("model", model).apply()
+                                errorMessage = null
+                            } catch (e: Throwable) { errorMessage = e.message ?: "Ошибка подключения" }
+                        }
                     }
                 }) { Text("Сохранить") }
             },

@@ -163,6 +163,7 @@ class CadeResponseService : Service() {
 
         val localPrefs = getSharedPreferences(LocalModelStore.PREFS_NAME, Context.MODE_PRIVATE)
         val localRouterEnabled = localPrefs.getBoolean(LocalModelStore.KEY_ENABLED, false)
+        val localOnlyEnabled = localPrefs.getBoolean(LocalModelStore.KEY_LOCAL_ONLY, false)
         val latestUserText = history.lastOrNull { it.role == "user" }
             ?.content
             ?.let { it as? String }
@@ -171,7 +172,32 @@ class CadeResponseService : Service() {
         var localHandled = false
         var localRouteExplanation: String? = null
 
-        if (!localRouterEnabled) {
+        if (localOnlyEnabled) {
+            if (!LocalModelStore.isInstalled(applicationContext)) {
+                error("Включён режим «Использовать только локальную модель», но локальная модель не установлена.")
+            }
+            updateProgressStatus("Запускаю локальную модель на телефоне…")
+            LiteRtFunctionGemmaRouter.configure(applicationContext)
+            try {
+                LiteRtFunctionGemmaRouter.generateText(
+                    history = history,
+                    onStatus = { status -> updateProgressStatus(status) },
+                    onDelta = { delta ->
+                        response.append(delta)
+                        prefs.edit()
+                            .putString(KEY_RESPONSE, response.toString())
+                            .putLong(KEY_UPDATED_AT, System.currentTimeMillis())
+                            .apply()
+                    }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+                throw IllegalStateException("Локальная модель не смогла ответить: $detail", error)
+            }
+            localHandled = true
+        } else if (!localRouterEnabled) {
             localRouteExplanation = "Локальная маршрутизация выключена"
             updateProgressStatus("Локальная маршрутизация выключена — готовлю запрос для старшей модели…")
         } else if (latestUserText.isBlank()) {

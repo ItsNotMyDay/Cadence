@@ -12,10 +12,10 @@ import java.io.FileOutputStream
 object LocalModelStore {
     private const val DIRECTORY_NAME = "local-models"
     private const val MODEL_FILE_NAME = "functiongemma.litertlm"
-    private const val MAX_MODEL_BYTES = 2L * 1024L * 1024L * 1024L
     private const val MIN_MODEL_BYTES = 1024L * 1024L
     const val PREFS_NAME = "cade_local_router"
     const val KEY_ENABLED = "enabled"
+    const val KEY_LOCAL_ONLY = "local_only"
     private const val KEY_MODEL_INSTALLED_AT = "model_installed_at"
     private const val KEY_MODEL_SOURCE = "model_source"
 
@@ -34,13 +34,19 @@ object LocalModelStore {
         val file = modelFile(context)
         if (!file.isFile || file.length() < MIN_MODEL_BYTES) return "Модель не установлена"
         val mb = file.length() / (1024.0 * 1024.0)
-        val installedAt = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getLong(KEY_MODEL_INSTALLED_AT, 0L)
+        val modelPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val installedAt = modelPrefs.getLong(KEY_MODEL_INSTALLED_AT, 0L)
+        val modelName = modelPrefs.getString(KEY_MODEL_SOURCE, null)
+            ?.removePrefix("import:")
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('\\')
+            ?.takeIf { it.isNotBlank() }
+            ?: "Локальная модель"
         val date = if (installedAt > 0L) {
             java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
                 .format(java.util.Date(installedAt))
         } else "дата неизвестна"
-        return "FunctionGemma установлена · %.0f МБ · %s".format(java.util.Locale.getDefault(), mb, date)
+        return "$modelName · %.0f МБ · %s".format(java.util.Locale.getDefault(), mb, date)
     }
 
     suspend fun importModel(context: Context, uri: Uri): File = withContext(Dispatchers.IO) {
@@ -53,8 +59,20 @@ object LocalModelStore {
         val temp = File(directory, "$MODEL_FILE_NAME.importing")
         temp.delete()
 
-        val available = StatFs(context.filesDir.absolutePath).availableBytes
-        require(available > MIN_MODEL_BYTES) { "Недостаточно свободного места для импорта модели." }
+        val reserveBytes = 256L * 1024L * 1024L
+        val availableBytes = StatFs(context.filesDir.absolutePath).availableBytes
+        val maxImportBytes = (availableBytes - reserveBytes).coerceAtLeast(0L)
+        require(maxImportBytes >= MIN_MODEL_BYTES) {
+            "Недостаточно свободного места для импорта модели. Освободи память телефона и повтори попытку."
+        }
+        val expectedBytes = runCatching {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+        }.getOrDefault(-1L)
+        if (expectedBytes > 0L && expectedBytes > maxImportBytes) {
+            val expectedMb = expectedBytes / (1024L * 1024L)
+            val availableMb = maxImportBytes / (1024L * 1024L)
+            error("Для модели нужно около ${expectedMb} МБ, сейчас доступно примерно ${availableMb} МБ свободного места.")
+        }
 
         try {
             val input = context.contentResolver.openInputStream(uri)
@@ -67,7 +85,9 @@ object LocalModelStore {
                         val read = source.read(buffer)
                         if (read < 0) break
                         copied += read
-                        require(copied <= MAX_MODEL_BYTES) { "Размер модели превышает допустимые 2 ГБ." }
+                        require(copied <= maxImportBytes) {
+                            "Не хватает свободного места для этой модели. Освободи память телефона и повтори попытку."
+                        }
                         output.write(buffer, 0, read)
                     }
                     output.fd.sync()
@@ -89,6 +109,8 @@ object LocalModelStore {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .remove(KEY_MODEL_INSTALLED_AT)
             .remove(KEY_MODEL_SOURCE)
+            .remove(KEY_ENABLED)
+            .remove(KEY_LOCAL_ONLY)
             .apply()
     }
 

@@ -6,12 +6,14 @@ import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.OpenApiTool
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.tool
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -38,6 +40,88 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
     }
 
     fun isReady(context: Context): Boolean = LocalModelStore.isInstalled(context)
+
+    /**
+     * Generate an ordinary assistant reply with the installed .litertlm model.
+     * This path deliberately has no Gateway fallback and does not expose Android tools.
+     */
+    suspend fun generateText(
+        history: List<CadeChatTurn>,
+        onStatus: (String) -> Unit,
+        onDelta: suspend (String) -> Unit
+    ): String = mutex.withLock {
+        val context = appContext ?: error("Локальная модель не настроена.")
+        val modelPath = LocalModelStore.modelPath(context)
+            ?: error("Локальная модель не установлена.")
+
+        val latestUserIndex = history.indexOfLast { it.role == "user" }
+        if (latestUserIndex < 0) error("В сообщении нет текста для локальной модели.")
+        val userMessage = history[latestUserIndex].content as? String
+            ?: error("Локальный режим пока поддерживает только текстовые сообщения. Обработка изображений ещё не подключена.")
+        if (userMessage.isBlank()) error("Пустое сообщение нельзя передать локальной модели.")
+
+        val previousMessages = history.take(latestUserIndex).mapNotNull { turn ->
+            val text = turn.content as? String ?: return@mapNotNull null
+            if (text.isBlank()) return@mapNotNull null
+            when (turn.role) {
+                "user" -> Message.user(text)
+                "assistant" -> Message.model(text)
+                else -> null
+            }
+        }
+        val supplementalInstructions = history.take(latestUserIndex)
+            .filter { it.role == "system" }
+            .mapNotNull { it.content as? String }
+            .filter { it.isNotBlank() }
+            .filterNot {
+                it.startsWith("Ты Cade — помощник с доступом к инструментам Android на этом телефоне.")
+            }
+        val systemPrompt = buildString {
+            append("Ты Cade — локальный ИИ-помощник, работающий непосредственно на Android-телефоне. ")
+            append("Отвечай на русском языке, если пользователь не попросил другой язык. ")
+            append("Ты можешь отвечать на вопросы и работать с текстом, но в этом режиме у тебя нет доступа к Android-инструментам, ")
+            append("звонкам, календарю, будильникам и системным настройкам. Не утверждай, что выполнил такие действия. ")
+            append("Если пользователь просит выполнить действие на телефоне, честно объясни ограничение локального текстового режима. ")
+            append("Текущая дата и время телефона: ")
+            append(java.text.SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm:ss", java.util.Locale("ru")).format(java.util.Date()))
+            append("; часовой пояс: ")
+            append(java.util.TimeZone.getDefault().id)
+            append(".")
+            supplementalInstructions.forEach { append("\n\n").append(it) }
+        }
+
+        onStatus("Подготавливаю локальную модель…")
+        val activeEngine = ensureEngine(context, modelPath)
+        val conversation = withContext(Dispatchers.IO) {
+            activeEngine.createConversation(
+                ConversationConfig(
+                    systemInstruction = Contents.of(systemPrompt),
+                    initialMessages = previousMessages,
+                    samplerConfig = SamplerConfig(topK = 40, topP = 0.9, temperature = 0.7),
+                    maxOutputToken = 1024
+                )
+            )
+        }
+
+        val answer = StringBuilder()
+        try {
+            onStatus("Генерирую ответ на телефоне…")
+            withContext(Dispatchers.IO) {
+                conversation.sendMessageAsync(userMessage).collect { chunk ->
+                    val delta = chunk.toString()
+                    if (delta.isNotEmpty()) {
+                        answer.append(delta)
+                        onDelta(delta)
+                    }
+                }
+            }
+            answer.toString().also {
+                if (it.isBlank()) error("Локальная модель вернула пустой ответ.")
+            }
+        } finally {
+            withContext(Dispatchers.IO) { conversation.close() }
+        }
+    }
 
     override suspend fun route(
         userMessage: String,
@@ -231,11 +315,14 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
         val memoryManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val memoryInfo = ActivityManager.MemoryInfo()
         memoryManager.getMemoryInfo(memoryInfo)
-        val minimumAvailableBytes = (modelBytes * 3L / 2L).coerceAtLeast(512L * 1024L * 1024L)
+        // Model file size is not equal to resident RAM: LiteRT-LM memory-maps
+        // some tensors. Keep a conservative headroom check without requiring
+        // 1.5x the full .litertlm file (which rejected Gemma 4 E2B).
+        val minimumAvailableBytes = (modelBytes * 7L / 10L).coerceAtLeast(768L * 1024L * 1024L)
         if (memoryInfo.lowMemory || memoryInfo.availMem < minimumAvailableBytes) {
             val availableMb = memoryInfo.availMem / (1024L * 1024L)
             val requiredMb = minimumAvailableBytes / (1024L * 1024L)
-            error("Недостаточно свободной оперативной памяти для локальной модели: доступно около ${availableMb} МБ, желательно не менее ${requiredMb} МБ. Cade переключится на Gateway.")
+            error("Недостаточно свободной оперативной памяти для локальной модели: доступно около ${availableMb} МБ, желательно не менее ${requiredMb} МБ. Закрой другие приложения и попробуй снова.")
         }
         withContext(Dispatchers.IO) {
             engine?.let { runCatching { it.close() } }
