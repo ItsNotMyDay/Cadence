@@ -156,22 +156,90 @@ class CadeResponseService : Service() {
             .putString(KEY_DISPLAY_MESSAGES, request.optJSONArray("display_messages")?.toString() ?: "[]")
             .apply()
 
-        val client = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS)
-            .build()
+        val appPrefs = getSharedPreferences("cade", Context.MODE_PRIVATE)
+        val localPrefs = getSharedPreferences(LocalModelStore.PREFS_NAME, Context.MODE_PRIVATE)
+        val localRouterEnabled = localPrefs.getBoolean(LocalModelStore.KEY_ENABLED, false)
+        val latestUserText = history.lastOrNull { it.role == "user" }
+            ?.content
+            ?.let { it as? String }
+            .orEmpty()
+        var gatewayHistory = history
+        var localHandled = false
 
-        ToolCallingClient.complete(
-            context = applicationContext,
-            client = client,
-            endpoint = request.getString("endpoint"),
-            apiKey = request.optString("api_key"),
-            model = request.getString("model"),
-            history = history,
-            confirmAction = { prompt -> confirmInNotification(prompt) },
-            onCallCreated = { call -> activeCall = call }
-        ) { delta ->
-            response.append(delta)
+        if (localRouterEnabled && latestUserText.isNotBlank() && LocalModelStore.isInstalled(applicationContext)) {
+            updateForegroundNotification("Определяю локальное действие…", showConfirmationActions = false)
+            val decision = try {
+                LiteRtFunctionGemmaRouter.configure(applicationContext)
+                LiteRtFunctionGemmaRouter.route(latestUserText, LocalSkillCatalog.skillIds())
+            } catch (error: Throwable) {
+                updateForegroundNotification(
+                    "Локальная модель недоступна. Переключаюсь на Gateway…",
+                    showConfirmationActions = false
+                )
+                null
+            }
+
+            when (decision) {
+                is LocalRouteDecision.ExecuteLocal -> {
+                    val results = mutableListOf<String>()
+                    val seen = mutableSetOf<String>()
+                    for (call in decision.calls) {
+                        currentCoroutineContext().ensureActive()
+                        val actionKey = call.name + ":" + call.arguments.toString()
+                        if (!seen.add(actionKey)) continue
+                        updateForegroundNotification(
+                            "Выполняю локально: ${call.name}",
+                            showConfirmationActions = false
+                        )
+                        val result = LocalActionExecutor.execute(
+                            applicationContext,
+                            call.name,
+                            call.arguments,
+                            confirmAction = { prompt -> confirmInNotification(prompt) }
+                        )
+                        results += result
+                    }
+                    response.append(results.joinToString("\n\n"))
+                    localHandled = true
+                }
+                is LocalRouteDecision.Clarify -> {
+                    response.append(decision.question)
+                    localHandled = true
+                }
+                is LocalRouteDecision.HandoffToGateway -> {
+                    gatewayHistory = history + CadeChatTurn(
+                        "system",
+                        "The on-device intent router selected Gateway handoff. Reason: ${decision.reason}. " +
+                            "Answer the original user request; do not claim that any local action was executed."
+                    )
+                }
+                LocalRouteDecision.NoToolCall, null -> Unit
+            }
+        }
+
+        if (!localHandled) {
+            val client = OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .build()
+
+            ToolCallingClient.complete(
+                context = applicationContext,
+                client = client,
+                endpoint = request.getString("endpoint"),
+                apiKey = request.optString("api_key"),
+                model = request.getString("model"),
+                history = gatewayHistory,
+                confirmAction = { prompt -> confirmInNotification(prompt) },
+                onCallCreated = { call -> activeCall = call }
+            ) { delta ->
+                response.append(delta)
+                prefs.edit()
+                    .putString(KEY_RESPONSE, response.toString())
+                    .putLong(KEY_UPDATED_AT, System.currentTimeMillis())
+                    .apply()
+            }
+        } else {
             prefs.edit()
                 .putString(KEY_RESPONSE, response.toString())
                 .putLong(KEY_UPDATED_AT, System.currentTimeMillis())
