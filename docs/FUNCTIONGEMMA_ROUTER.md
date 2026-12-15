@@ -56,7 +56,7 @@ The installer streams to a temporary file, checks size and available storage, th
 
 A Hugging Face .safetensors checkpoint cannot be loaded directly by LiteRT-LM. The base google/functiongemma-270m-it checkpoint is distributed in the Hugging Face weights format; it must first be converted/exported to the LiteRT-LM .litertlm format using the official Google AI Edge conversion workflow. Do not rename a .safetensors file to .litertlm.
 
-Google also publishes task-fine-tuned Mobile Actions .litertlm artifacts. Those can be used as a runtime smoke test, but they are not the same checkpoint as the untuned base FunctionGemma and their tool behavior is tuned for their own action set.
+Google also publishes a gated, task-fine-tuned Mobile Actions checkpoint in `litert-community/functiongemma-270m-ft-mobile-actions`: `mobile_actions_q8_ekv1024.litertlm` (about 289 MB). Cade's Settings screen can prefill its direct HTTPS URL. Accept the Gemma terms on Hugging Face and use a read token to download it. This verifies the LiteRT-LM runtime and local tool-call path, but it is not trained on Cade's tool schemas and is not a quality benchmark for the final router.
 
 ## Current limitations
 
