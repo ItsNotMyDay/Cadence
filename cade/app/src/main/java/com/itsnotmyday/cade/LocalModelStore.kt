@@ -27,7 +27,8 @@ object LocalModelStore {
     private const val MODEL_FILE_NAME = "functiongemma.litertlm"
     private const val MAX_MODEL_BYTES = 2L * 1024L * 1024L * 1024L
     private const val MIN_MODEL_BYTES = 1024L * 1024L
-    private const val PREFS = "cade_local_router"
+    const val PREFS_NAME = "cade_local_router"
+    const val KEY_ENABLED = "enabled"
     private const val KEY_MODEL_INSTALLED_AT = "model_installed_at"
     private const val KEY_MODEL_SOURCE = "model_source"
 
@@ -46,7 +47,7 @@ object LocalModelStore {
         val file = modelFile(context)
         if (!file.isFile || file.length() < MIN_MODEL_BYTES) return "Модель не установлена"
         val mb = file.length() / (1024.0 * 1024.0)
-        val installedAt = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val installedAt = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getLong(KEY_MODEL_INSTALLED_AT, 0L)
         val date = if (installedAt > 0L) {
             java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
