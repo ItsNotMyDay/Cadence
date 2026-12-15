@@ -1,68 +1,79 @@
 # Cade Gateway
 
-Small Windows-friendly Python bridge from Cade Android to Strata on the same PC.
+Небольшой локальный сервис между Android-приложением Cade и LLM на компьютере.
 
-## Network layout
+## Схема
 
 ```text
-Cade Android -- HTTPS + Bearer token (private Tailscale tailnet) --> Tailscale Serve
-  --> http://127.0.0.1:8765 --> Cade Gateway (FastAPI) --> http://127.0.0.1:8080/v1 --> Strata
+Cade Android -- локальная сеть + Bearer token --> Cade Gateway (порт 8765)
+  --> http://127.0.0.1:8080/v1 --> Strata / OpenAI-compatible LLM API
 ```
 
-Gateway binds only to loopback. Strata stays on `http://127.0.0.1:8080/v1`. Do not expose Strata directly, do not use Tailscale Funnel, and never commit `.env`.
+Gateway слушает локальные сетевые интерфейсы компьютера. Все API-запросы, кроме проверки состояния, требуют токен из `.env`. Strata остаётся доступной только на компьютере по `http://127.0.0.1:8080/v1`.
 
-## Install on Windows
+Не открывай порты 8765 и 8080 в интернет. Используй Gateway только в доверенной частной сети. При обычном HTTP-трафике токен не шифруется, поэтому не подключайся через публичные или гостевые Wi-Fi-сети.
 
-Requirements: Windows 10/11, Python 3.11+ with the `py` launcher, Strata running locally, and Tailscale installed and signed in.
+## Установка на Windows
+
+Требуется Windows 10/11, Python 3.11+ с командой `py` и запущенная на этом же компьютере Strata.
 
 ```powershell
 cd path\to\Cadence\cade-gateway
 .\setup.ps1
 ```
 
-Setup creates a venv, installs packages and creates `.env` with a cryptographically random Gateway token. Keep it private. Default Strata URL is `http://127.0.0.1:8080/v1`. Edit `.env` only if Strata uses another local port or requires its own API key.
+Скрипт создаёт виртуальное окружение, устанавливает зависимости и генерирует случайный токен Gateway в `.env`. Храни этот файл в секрете. Адрес LLM по умолчанию — `http://127.0.0.1:8080/v1`. Меняй `STRATA_BASE_URL` только если Strata использует другой локальный порт.
 
-## Run and test
+## Запуск и проверка
 
-PowerShell window 1:
+Окно PowerShell 1:
 
 ```powershell
 .\run.ps1
 ```
 
-PowerShell window 2:
+Gateway слушает порт `8765` на сетевых интерфейсах компьютера.
+
+Окно PowerShell 2:
 
 ```powershell
 .\smoke.ps1
 ```
 
-Smoke test checks health, rejects requests without a token, lists models and makes a real non-streaming completion. It requires Strata to be running.
+Проверка обращается к Gateway через localhost, тестирует авторизацию, получение списка моделей и запрос к LLM. Для успешного теста Strata должна быть запущена и иметь загруженную модель.
 
-Endpoints: `GET /health` (health only), authenticated `GET /v1/models`, authenticated `POST /v1/chat/completions`. SSE chunks are passed through as they arrive.\n\nAuthenticated memory endpoints: `GET /v1/memory` downloads the stored snapshot, `PUT /v1/memory` merges up to 60 text-only conversations by ID and timestamp, and `DELETE /v1/memory` clears the Gateway copy. The SQLite database is stored at `data/cade-memory.sqlite3` by default (override with `CADE_MEMORY_DB`). Requests are capped at 2 MB; each chat stores at most 80 messages. The database is local to the PC and is not sent to Strata. Back it up only to a private location.
+## Подключение телефона
 
-## Publish privately through Tailscale Serve
-
-Make sure PC and phone are connected to the same tailnet and HTTPS certificates are enabled. With Gateway running:
+1. Подключи телефон и компьютер к одной частной Wi-Fi/LAN-сети.
+2. На компьютере выполни `ipconfig` и найди IPv4-адрес активного сетевого адаптера, например `192.168.1.25`.
+3. При необходимости разреши входящие соединения Windows Firewall. Выполни следующую команду в PowerShell от имени администратора:
 
 ```powershell
-tailscale serve --bg 8765
-tailscale serve status
+New-NetFirewallRule -DisplayName "Cade Gateway" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8765 -Profile Private -RemoteAddress LocalSubnet
 ```
 
-Tailscale prints a private HTTPS address such as `https://<pc-name>.<tailnet-name>.ts.net`. Do not enable Funnel. Serve terminates TLS and forwards to loopback.
+4. В настройках Cade укажи:
+   - API URL: `http://192.168.1.25:8765/v1` (замени IP на адрес своего компьютера).
+   - API key: значение `CADE_API_TOKEN` из файла `.env`.
 
-## Configure Cade Android
+Для Android-эмулятора на том же компьютере используй `http://10.0.2.2:8765/v1`.
 
-In Cade → Settings:
-- API URL: `https://<pc-name>.<tailnet-name>.ts.net/v1`
-- API key: the value of `CADE_API_TOKEN` from the PC's `.env`.
+## API
 
-For emulator-only development on the same PC, you can instead use `http://10.0.2.2:8765/v1`. This is a local, unencrypted test route; do not use it over a LAN. The production phone route should use the Tailscale HTTPS URL.
+- `GET /health` — проверка состояния.
+- `GET /v1/models` — список моделей, требует Bearer token.
+- `POST /v1/chat/completions` — OpenAI-compatible chat completions, поддерживает SSE.
+- `GET /v1/memory` — получить локальную копию памяти.
+- `PUT /v1/memory` — объединить до 60 текстовых чатов.
+- `DELETE /v1/memory` — удалить сохранённую копию.
 
-## Security
+Локальная SQLite-база находится в `data/cade-memory.sqlite3` по умолчанию (путь можно изменить через `CADE_MEMORY_DB`). База не передаётся LLM.
 
-- Gateway token is independent of Strata's optional API key. Strata's key remains server-side.
-- Constant-time token comparison; credentials are not logged.
-- Gateway binds to `127.0.0.1`; Tailscale Serve is the only remote entry point.
-- Restrict access to the PC using tailnet ACLs. Never enable Funnel.
-- Rotate the token by editing `CADE_API_TOKEN` in `.env`, restarting Gateway and updating Cade's API key setting.
+## Безопасность
+
+- Gateway требует отдельный Bearer token; он не совпадает с необязательным ключом Strata.
+- Сравнение токена выполняется без раннего выхода; учётные данные не записываются в журнал.
+- Strata остаётся на loopback-интерфейсе и не открывается телефону напрямую.
+- Не пробрасывай порты 8765 и 8080 на роутере и не публикуй их в интернете.
+- HTTP в локальной сети не обеспечивает шифрование. Используй доверенную частную сеть или настрой HTTPS на своей инфраструктуре.
+- Для смены токена измени `CADE_API_TOKEN` в `.env`, перезапусти Gateway и обнови API key в Cade.

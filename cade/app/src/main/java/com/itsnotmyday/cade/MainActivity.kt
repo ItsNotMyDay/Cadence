@@ -50,6 +50,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -209,11 +211,9 @@ private fun CadeApp(
     var models by remember { mutableStateOf(listOf<String>()) }
     val localRouterPrefs = remember { context.getSharedPreferences(LocalModelStore.PREFS_NAME, Context.MODE_PRIVATE) }
     var localRouterEnabled by remember { mutableStateOf(localRouterPrefs.getBoolean(LocalModelStore.KEY_ENABLED, false)) }
-    var localModelUrl by remember { mutableStateOf("") }
-    var localModelToken by remember { mutableStateOf("") }
     var localModelStatus by remember { mutableStateOf(LocalModelStore.modelStatus(context)) }
     var localModelBusy by remember { mutableStateOf(false) }
-    var localModelProgress by remember { mutableStateOf<ModelTransferProgress?>(null) }
+    var permissionStates by remember { mutableStateOf(loadPermissionStates(context)) }
     var memoryEnabled by remember { mutableStateOf(prefs.getBoolean("memory_enabled", false)) }
     var showMemoryConsent by remember { mutableStateOf(!prefs.getBoolean("memory_consent_decided", false)) }
     var showClearMemoryConfirm by remember { mutableStateOf(false) }
@@ -261,6 +261,22 @@ private fun CadeApp(
     var wakeWhenMinimized by remember { mutableStateOf(prefs.getBoolean("wake_minimized", false)) }
     var wakeWhenLocked by remember { mutableStateOf(prefs.getBoolean("wake_locked", false)) }
     var voiceStatus by remember { mutableStateOf("Голосовой вызов выключен") }
+
+    DisposableEffect(activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                permissionStates = loadPermissionStates(context)
+                localModelStatus = LocalModelStore.modelStatus(context)
+                val installed = LocalModelStore.isInstalled(context)
+                localRouterEnabled = installed && localRouterPrefs.getBoolean(LocalModelStore.KEY_ENABLED, false)
+                if (!installed) {
+                    localRouterPrefs.edit().putBoolean(LocalModelStore.KEY_ENABLED, false).apply()
+                }
+            }
+        }
+        activity.lifecycle.addObserver(observer)
+        onDispose { activity.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(conversationId) { prefs.edit().putString("active_conversation_id", conversationId).apply() }
 
@@ -529,7 +545,6 @@ private fun CadeApp(
                 localModelStatus = "Ошибка импорта: ${error.message ?: "неизвестная ошибка"}"
             } finally {
                 localModelBusy = false
-                localModelProgress = null
             }
         }
     }
@@ -591,6 +606,11 @@ private fun CadeApp(
             voiceStatus = "Голосовой вызов выключен"
             if (!microphoneGranted) errorMessage = "Без разрешения на микрофон фоновое ожидание невозможно."
         }
+    }
+    val settingsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        permissionStates = loadPermissionStates(context)
     }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFB7A7FF), background = Color(0xFF111218), surface = Color(0xFF1B1D26))) {
@@ -917,7 +937,7 @@ private fun CadeApp(
         if (showSyncConsent) AlertDialog(
             onDismissRequest = { showSyncConsent = false },
             title = { Text("Разрешить синхронизацию памяти?") },
-            text = { Text("Текст обычных переписок будет передаваться с этого телефона на твой компьютер через защищённое соединение Tailscale и храниться в Cade Gateway. При синхронизации Cade также получает записи с компьютера. Фотографии и чаты инкогнито не передаются. Доступ защищён отдельным токеном Gateway. Можно отключить синхронизацию в любой момент; уже отправленные копии останутся на компьютере, пока ты отдельно их не удалишь.") },
+            text = { Text("Текст обычных переписок будет передаваться с этого телефона на твой компьютер по локальной сети и храниться в Cade Gateway. При синхронизации Cade также получает записи с компьютера. Фотографии и чаты инкогнито не передаются. Доступ защищён отдельным токеном Gateway. Можно отключить синхронизацию в любой момент; уже отправленные копии останутся на компьютере, пока ты отдельно их не удалишь.") },
             confirmButton = {
                 Button(onClick = {
                     memorySyncEnabled = true
@@ -941,7 +961,7 @@ private fun CadeApp(
                         try {
                             withContext(Dispatchers.IO) {
                                 val base = endpoint.trim().trimEnd('/')
-                                if (!base.startsWith("https://", ignoreCase = true)) error("Для удаления требуется HTTPS Tailscale URL.")
+                                if (!isSafeMemorySyncEndpoint(base)) error("Используй HTTPS или IP-адрес приватной локальной сети.")
                                 val request = Request.Builder().url("$base/memory")
                                     .header("Authorization", "Bearer $apiKey").delete().build()
                                 client.newCall(request).execute().use { response ->
@@ -983,7 +1003,7 @@ private fun CadeApp(
                         Checkbox(checked = deleteRemoteOnFullWipe, onCheckedChange = { deleteRemoteOnFullWipe = it })
                         Text("Также удалить синхронизированную память с компьютера")
                     }
-                    Text("Для удаления копии на компьютере потребуется доступный Gateway и HTTPS-адрес Tailscale. Если удаление на компьютере не удастся, локальные данные останутся нетронутыми.", style = MaterialTheme.typography.bodySmall)
+                    Text("Для удаления копии на компьютере нужен доступный Gateway в локальной сети. Если удаление не удастся, локальные данные останутся нетронутыми.", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
@@ -994,7 +1014,7 @@ private fun CadeApp(
                             if (deleteRemoteOnFullWipe) {
                                 withContext(Dispatchers.IO) {
                                     val base = endpoint.trim().trimEnd('/')
-                                    if (!base.startsWith("https://", ignoreCase = true)) error("Для удаления копии на компьютере нужен HTTPS-адрес Tailscale.")
+                                    if (!isSafeMemorySyncEndpoint(base)) error("Используй HTTPS или IP-адрес приватной локальной сети.")
                                     if (apiKey.isBlank()) error("Не указан токен Gateway.")
                                     val request = Request.Builder().url("$base/memory")
                                         .header("Authorization", "Bearer $apiKey").delete().build()
@@ -1011,12 +1031,9 @@ private fun CadeApp(
                             model = ""
                             models = emptyList()
                             localRouterEnabled = false
-                            localModelUrl = ""
-                            localModelToken = ""
                             localModelStatus = "Модель не установлена"
-                            localModelPrefsClear@ run {
-                                localRouterPrefs.edit().clear().apply()
-                            }
+                            localRouterPrefs.edit().clear().apply()
+                            permissionStates = loadPermissionStates(context)
                             memoryEnabled = false
                             memorySyncEnabled = false
                             wakeWhenMinimized = false
@@ -1133,8 +1150,8 @@ private fun CadeApp(
                             scope.launch {
                                 memorySyncStatus = "Синхронизация…"
                                 try {
-                                    if (!endpoint.trim().startsWith("https://", ignoreCase = true)) {
-                                        error("Синхронизация памяти разрешена только через HTTPS. Используй адрес Tailscale Serve.")
+                                    if (!isSafeMemorySyncEndpoint(endpoint)) {
+                                        error("Для синхронизации используй HTTPS или IP-адрес приватной локальной сети.")
                                     }
                                     withContext(Dispatchers.IO) {
                                         val base = endpoint.trim().trimEnd('/')
@@ -1161,26 +1178,35 @@ private fun CadeApp(
                             }
                         }
                     ) { Text("Синхронизировать сейчас") }
-                    Text("Синхронизация двусторонняя: более новая версия чата сохраняется. Требуется настроенный Gateway и HTTPS-адрес Tailscale.", style = MaterialTheme.typography.bodySmall)
+                    Text("Двусторонняя синхронизация текстовых переписок с Cade Gateway.", style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { showClearMemoryConfirm = true }) { Text("Удалить всю локальную память") }
                     TextButton(onClick = { deleteRemoteOnFullWipe = memorySyncEnabled; showFullWipeConfirm = true }) { Text("Полностью очистить все данные Cade") }
                     Divider()
-                    Text("Подключение к Strata", style = MaterialTheme.typography.titleSmall)
-                    OutlinedTextField(endpoint, { endpoint = it }, label = { Text("API URL, например https://pc.tailnet.ts.net/v1") }, singleLine = true)
-                    OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API-ключ (если требуется)") }, singleLine = true)
-                    Text("Endpoint должен поддерживать /models и /chat/completions. Используй приватный VPN.", style = MaterialTheme.typography.bodySmall)
-                    Divider()
-                    Text("Локальная FunctionGemma", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Модель выбирает локальные Android-инструменты. Простые команды выполняются на телефоне без Gateway; сложные запросы передаются в Strata.",
-                        style = MaterialTheme.typography.bodySmall
+                    Text("Подключение к ЛЛМ", style = MaterialTheme.typography.titleSmall)
+                    OutlinedTextField(
+                        value = endpoint,
+                        onValueChange = { endpoint = it },
+                        label = { Text("Адрес API, например http://192.168.1.10:8765/v1") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    Text(localModelStatus, style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        label = { Text("API-ключ") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Divider()
+                    Text("Локальная модель", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        localModelStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (LocalModelStore.isInstalled(context)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(if (localRouterEnabled) "Локальная маршрутизация включена" else "Локальная маршрутизация выключена")
-                            Text("Модель загружается в память только при первом локальном запросе.", style = MaterialTheme.typography.bodySmall)
-                        }
+                        Text("Локальная маршрутизация", modifier = Modifier.weight(1f))
                         Switch(
                             checked = localRouterEnabled,
                             enabled = LocalModelStore.isInstalled(context) && !localModelBusy,
@@ -1191,168 +1217,129 @@ private fun CadeApp(
                             }
                         )
                     }
-                    OutlinedTextField(
-                        value = localModelUrl,
-                        onValueChange = { localModelUrl = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("HTTPS URL готового .litertlm файла") },
-                        placeholder = { Text("https://huggingface.co/.../resolve/main/model.litertlm") },
-                        singleLine = true,
-                        enabled = !localModelBusy
-                    )
-                    TextButton(
-                        enabled = !localModelBusy,
-                        onClick = {
-                            localModelUrl = "https://huggingface.co/litert-community/functiongemma-270m-ft-mobile-actions/resolve/main/mobile_actions_q8_ekv1024.litertlm"
-                        }
-                    ) {
-                        Text("Подставить тестовую FunctionGemma Mobile Actions (~289 МБ)")
-                    }
-                    OutlinedTextField(
-                        value = localModelToken,
-                        onValueChange = { localModelToken = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Hugging Face token (необязательно)") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        enabled = !localModelBusy
-                    )
                     if (localModelBusy) {
-                        val progress = localModelProgress?.fraction
-                        if (progress != null) {
-                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                            Text(
-                                "${localModelProgress?.bytesDownloaded?.div(1024 * 1024) ?: 0} / ${localModelProgress?.totalBytes?.div(1024 * 1024) ?: 0} МБ",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        } else {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         OutlinedButton(
+                            modifier = Modifier.weight(1f),
                             enabled = !localModelBusy,
                             onClick = { localModelPickerLauncher.launch(arrayOf("*/*")) }
                         ) { Text("Импортировать файл") }
                         Button(
-                            enabled = !localModelBusy && localModelUrl.trim().isNotBlank(),
+                            modifier = Modifier.weight(1f),
+                            enabled = !localModelBusy,
                             onClick = {
-                                scope.launch {
-                                    localModelBusy = true
-                                    localModelProgress = null
-                                    localModelStatus = "Загружаю модель…"
-                                    try {
-                                        LiteRtFunctionGemmaRouter.release()
-                                        withContext(Dispatchers.IO) {
-                                            LocalModelStore.downloadModel(context, localModelUrl, localModelToken) { update ->
-                                                activity.runOnUiThread { localModelProgress = update }
-                                            }
-                                        }
-                                        localModelStatus = LocalModelStore.modelStatus(context)
-                                        errorMessage = null
-                                    } catch (error: Throwable) {
-                                        localModelStatus = "Ошибка загрузки: ${error.message ?: "неизвестная ошибка"}"
-                                    } finally {
-                                        localModelBusy = false
-                                        localModelProgress = null
-                                    }
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://huggingface.co/litert-community/functiongemma-270m-ft-mobile-actions")
+                                        )
+                                    )
+                                }.onFailure {
+                                    errorMessage = "Не удалось открыть страницу модели: ${it.message ?: "ошибка"}"
                                 }
                             }
                         ) { Text("Скачать") }
                     }
-                    Text(
-                        "Для проверки можно скачать готовый Mobile Actions checkpoint (~289 МБ): он уже собран для LiteRT-LM, но дообучен под набор функций Google, а не под инструменты Cade. Поэтому он проверяет загрузку и общий цикл вызова, но не гарантирует правильный выбор всех функций Cade. Перед загрузкой открой страницу модели на Hugging Face, прими условия Gemma и укажи read-токен. Базовые веса google/functiongemma-270m-it в .safetensors нельзя загрузить напрямую — их сначала нужно конвертировать в .litertlm.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (LocalModelStore.isInstalled(context)) {
-                        TextButton(
-                            enabled = !localModelBusy,
-                            onClick = {
-                                scope.launch {
-                                    localModelBusy = true
-                                    try {
-                                        LiteRtFunctionGemmaRouter.release()
-                                        LocalModelStore.removeModel(context)
-                                        localRouterEnabled = false
-                                        localRouterPrefs.edit().putBoolean(LocalModelStore.KEY_ENABLED, false).apply()
-                                        localModelStatus = LocalModelStore.modelStatus(context)
-                                    } finally {
-                                        localModelBusy = false
-                                    }
-                                }
-                            }
-                        ) { Text("Удалить локальную модель") }
-                    }
                     Divider()
                     Text("Разрешения Android", style = MaterialTheme.typography.titleSmall)
-                    Text("Каждое разрешение можно выдать отдельно. Cade не включает доступ без твоего действия.", style = MaterialTheme.typography.bodySmall)
-                    val permissionRows = buildList {
-                        add(Triple(Manifest.permission.POST_NOTIFICATIONS, "Уведомления", 7103))
-                        add(Triple(Manifest.permission.READ_CONTACTS, "Контакты", 7102))
-                        add(Triple(Manifest.permission.READ_CALENDAR, "Чтение календаря", 7101))
-                        add(Triple(Manifest.permission.WRITE_CALENDAR, "Запись в календарь", 7106))
-                        add(Triple(Manifest.permission.CALL_PHONE, "Телефонные вызовы", 7105))
-                        add(Triple(Manifest.permission.RECORD_AUDIO, "Микрофон", 7104))
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                            add(Triple(Manifest.permission.BLUETOOTH_CONNECT, "Устройства поблизости (Bluetooth)", 7108))
+                    val openAppSettings = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                            )
+                        }.onFailure {
+                            errorMessage = "Не удалось открыть настройки Android."
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            val canWriteSettings = android.provider.Settings.System.canWrite(context)
-                            Text("Изменение системных настроек")
-                            Text(if (canWriteSettings) "Разрешено" else "Нужно специальное разрешение для управления яркостью",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (canWriteSettings) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    val changeRuntimePermission: (Boolean, Array<String>) -> Unit = { enabled, requested ->
+                        if (enabled) {
+                            settingsPermissionLauncher.launch(requested)
+                        } else {
+                            Toast.makeText(context, "Отключи доступ в настройках Android.", Toast.LENGTH_SHORT).show()
+                            openAppSettings()
                         }
-                        TextButton(onClick = {
-                            if (!android.provider.Settings.System.canWrite(context)) {
-                                context.startActivity(Intent(
+                    }
+                    PermissionToggleRow(
+                        title = "Уведомления",
+                        checked = permissionStates["notifications"] == true
+                    ) { enabled ->
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                            changeRuntimePermission(enabled, arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                        } else {
+                            openAppSettings()
+                        }
+                    }
+                    PermissionToggleRow(
+                        title = "Микрофон",
+                        checked = permissionStates["microphone"] == true
+                    ) { enabled ->
+                        changeRuntimePermission(enabled, arrayOf(Manifest.permission.RECORD_AUDIO))
+                    }
+                    PermissionToggleRow(
+                        title = "Контакты",
+                        checked = permissionStates["contacts"] == true
+                    ) { enabled ->
+                        changeRuntimePermission(enabled, arrayOf(Manifest.permission.READ_CONTACTS))
+                    }
+                    PermissionToggleRow(
+                        title = "Чтение календаря",
+                        checked = permissionStates["calendar_read"] == true
+                    ) { enabled ->
+                        changeRuntimePermission(enabled, arrayOf(Manifest.permission.READ_CALENDAR))
+                    }
+                    PermissionToggleRow(
+                        title = "Запись в календарь",
+                        checked = permissionStates["calendar_write"] == true
+                    ) { enabled ->
+                        changeRuntimePermission(enabled, arrayOf(Manifest.permission.WRITE_CALENDAR))
+                    }
+                    PermissionToggleRow(
+                        title = "Телефонные вызовы",
+                        checked = permissionStates["calls"] == true
+                    ) { enabled ->
+                        changeRuntimePermission(enabled, arrayOf(Manifest.permission.CALL_PHONE))
+                    }
+                    PermissionToggleRow(
+                        title = "Геолокация",
+                        checked = permissionStates["location"] == true
+                    ) { enabled ->
+                        changeRuntimePermission(
+                            enabled,
+                            arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
+                        )
+                    }
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        PermissionToggleRow(
+                            title = "Bluetooth",
+                            checked = permissionStates["bluetooth"] == true
+                        ) { enabled ->
+                            changeRuntimePermission(enabled, arrayOf(Manifest.permission.BLUETOOTH_CONNECT))
+                        }
+                    }
+                    PermissionToggleRow(
+                        title = "Изменение системных настроек",
+                        checked = permissionStates["system_settings"] == true
+                    ) {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
                                     android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
                                     Uri.parse("package:${context.packageName}")
-                                ))
-                            }
-                        }) { Text(if (android.provider.Settings.System.canWrite(context)) "Готово" else "Разрешить") }
-                    }
-                    val fineLocationGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                    val coarseLocationGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Геолокация")
-                            val locationState = when {
-                                fineLocationGranted -> "Разрешена точная геопозиция"
-                                coarseLocationGranted -> "Разрешена приблизительная геопозиция"
-                                else -> "Не разрешено"
-                            }
-                            Text(locationState, style = MaterialTheme.typography.bodySmall,
-                                color = if (coarseLocationGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        TextButton(enabled = !coarseLocationGranted, onClick = {
-                            activity.requestPermissions(
-                                arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION),
-                                7107
+                                )
                             )
-                        }) { Text(if (coarseLocationGranted) "Готово" else "Разрешить") }
-                    }
-                    permissionRows.forEach { (permission, label, requestCode) ->
-                        val granted = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(label)
-                                Text(if (granted) "Разрешено" else "Не разрешено", style = MaterialTheme.typography.bodySmall,
-                                    color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            TextButton(enabled = !granted, onClick = {
-                                activity.requestPermissions(arrayOf(permission), requestCode)
-                            }) { Text(if (granted) "Готово" else "Разрешить") }
+                        }.onFailure {
+                            errorMessage = "Не удалось открыть настройки системного доступа."
                         }
                     }
-                    TextButton(onClick = {
-                        context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            android.net.Uri.parse("package:${context.packageName}")))
-                    }) { Text("Настройки приложения Android") }
-                    Divider()
                     Text("Голосовая активация", style = MaterialTheme.typography.titleSmall)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = wakeWhenMinimized, onCheckedChange = { wakeWhenMinimized = it })
@@ -1403,6 +1390,71 @@ private fun CadeApp(
             dismissButton = { TextButton(onClick = { settings = false }) { Text("Отмена") } }
         )
     }
+}
+
+@Composable
+private fun PermissionToggleRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+private fun loadPermissionStates(context: Context): Map<String, Boolean> {
+    fun granted(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    val notificationsEnabled =
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            granted(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
+        }
+
+    val locationGranted = granted(Manifest.permission.ACCESS_COARSE_LOCATION) ||
+        granted(Manifest.permission.ACCESS_FINE_LOCATION)
+
+    return mapOf(
+        "notifications" to notificationsEnabled,
+        "microphone" to granted(Manifest.permission.RECORD_AUDIO),
+        "contacts" to granted(Manifest.permission.READ_CONTACTS),
+        "calendar_read" to granted(Manifest.permission.READ_CALENDAR),
+        "calendar_write" to granted(Manifest.permission.WRITE_CALENDAR),
+        "calls" to granted(Manifest.permission.CALL_PHONE),
+        "location" to locationGranted,
+        "bluetooth" to (
+            android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S ||
+                granted(Manifest.permission.BLUETOOTH_CONNECT)
+            ),
+        "system_settings" to android.provider.Settings.System.canWrite(context)
+    )
+}
+
+private fun isSafeMemorySyncEndpoint(value: String): Boolean {
+    val uri = Uri.parse(value.trim())
+    if (uri.scheme.equals("https", ignoreCase = true)) return true
+    if (!uri.scheme.equals("http", ignoreCase = true)) return false
+    val host = uri.host?.lowercase() ?: return false
+    if (host == "localhost") return true
+    if (host.contains(':')) {
+        return host == "::1" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:")
+    }
+
+    val octets = host.split(".").map { it.toIntOrNull() ?: return false }
+    if (octets.size != 4 || octets.any { it !in 0..255 }) return false
+    val (first, second) = octets
+    return first == 10 ||
+        first == 127 ||
+        (first == 172 && second in 16..31) ||
+        (first == 192 && second == 168) ||
+        (first == 169 && second == 254)
 }
 
 private fun formatChatDate(timestamp: Long): String =

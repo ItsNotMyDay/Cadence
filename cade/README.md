@@ -1,6 +1,6 @@
 # Cade — Android AI Assistant
 
-Standalone Android client for Cade Gateway, which securely proxies requests to Strata running on the PC.
+Standalone Android client for Cade Gateway, which forwards authenticated requests to the LLM service running on the PC.
 
 ## Current features
 - Native Compose chat, model discovery and streaming chat completions.
@@ -53,9 +53,9 @@ Enable one or both wake modes in Settings. Android asks for microphone and notif
 The wake listener uses the device's configured Android speech recognition provider, not a dedicated low-power on-device hotword engine. Availability, offline recognition, battery use, and lock-screen reliability depend on the device and provider. Some manufacturers may stop background services unless battery optimization is disabled for Cade. A notification tap is required to bring the app to the foreground; Android may prevent apps from opening activities directly from the background.
 
 ## Run
-Open this `cade/` directory in Android Studio (JDK 17, Android SDK 36). Configure the API base URL as `https://<pc>.<tailnet>.ts.net/v1` when using Tailscale Serve. The endpoint must expose `GET /models` and `POST /chat/completions`.
+Open this `cade/` directory in Android Studio (JDK 17, Android SDK 36). Configure the API base URL as `http://<pc-lan-ip>:8765/v1`, for example `http://192.168.1.25:8765/v1`. Keep the phone and PC on the same private Wi-Fi/LAN network. The endpoint must expose `GET /models` and `POST /chat/completions`.
 
-Do not expose an unauthenticated Strata endpoint to the public internet. Use a private VPN and HTTPS.
+Gateway requires its API token. Use it only on a trusted private network; do not expose Gateway or Strata ports to the public internet.
 
 
 ## Подтверждение действий
@@ -67,7 +67,7 @@ Do not expose an unauthenticated Strata endpoint to the public internet. Use a p
 
 При первом запуске Cade показывает отдельный запрос согласия на использование памяти. Если пользователь отказывает, приложение продолжает работать в обычном режиме без чтения и записи памяти. Решение можно изменить в настройках.
 
-При включённой памяти текст обычных переписок сохраняется в приватном хранилище приложения на телефоне. Сохраняются последние 60 чатов и до 80 текстовых сообщений на чат; изображения не сохраняются. Для нового запроса Cade ищет до пяти совпадающих фрагментов в прошлых чатах по словам и добавляет их в контекст модели. Поэтому найденные фрагменты отправляются выбранному API вместе с текущим запросом. Синхронизация с Gateway доступна отдельно по согласию пользователя: двусторонняя передача текстовых переписок выполняется вручную через HTTPS Tailscale. Удалённая копия хранится в SQLite на ПК и не передаётся Strata.
+При включённой памяти текст обычных переписок сохраняется в приватном хранилище приложения на телефоне. Сохраняются последние 60 чатов и до 80 текстовых сообщений на чат; изображения не сохраняются. Для нового запроса Cade ищет до пяти совпадающих фрагментов в прошлых чатах по словам и добавляет их в контекст модели. Поэтому найденные фрагменты отправляются выбранному API вместе с текущим запросом. Синхронизация с Gateway доступна отдельно по согласию пользователя: двусторонняя передача текстовых переписок выполняется вручную по локальной сети с токеном Gateway. Удалённая копия хранится в SQLite на ПК и не передаётся Strata.
 
 Кнопка «Инкогнито» начинает отдельный чат в режиме без памяти: прошлые записи не ищутся, новые сообщения не сохраняются. Переключение режима начинает новый чат, чтобы случайно не перенести сообщения из обычного разговора в инкогнито и наоборот. Отключение общей памяти прекращает чтение и запись; уже сохранённые записи остаются на устройстве до явного удаления через настройки.
 
@@ -82,7 +82,7 @@ Do not expose an unauthenticated Strata endpoint to the public internet. Use a p
 - очищает локальную память чатов, заметки, задачи, настройки подключения и сохранённый API-токен;
 - очищает внутренние файлы, кэш и базы данных приложения.
 
-Перед очисткой можно отдельно отметить удаление синхронизированной копии переписок на ПК. Для этого нужен доступный Cade Gateway, HTTPS-адрес Tailscale и действующий токен. Если удалённая очистка завершится ошибкой, локальные данные не удаляются, чтобы пользователь мог повторить попытку. Без выбора этого пункта данные на ПК остаются нетронутыми.
+Перед очисткой можно отдельно отметить удаление синхронизированной копии переписок на ПК. Для этого нужен доступный Cade Gateway, локальный адрес Gateway и действующий токен. Если удалённая очистка завершится ошибкой, локальные данные не удаляются, чтобы пользователь мог повторить попытку. Без выбора этого пункта данные на ПК остаются нетронутыми.
 
 Фотографии пользователя, контакты, события календаря и системные будильники не удаляются: Cade не владеет ими. Будильники и таймеры, созданные через системное приложение, также остаются. Android-разрешения (микрофон, контакты, календарь, уведомления) управляются системой и могут остаться выданными; при необходимости их можно отозвать в системных настройках приложения. После полной очистки настройки подключения нужно ввести заново, а запрос согласия на память появится при следующем запуске интерфейса.
 
