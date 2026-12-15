@@ -266,17 +266,17 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
             when (internalName) {
                 "torch_on" -> modelDescription = functionDescription(
                     modelName,
-                    "Turns the flashlight on",
+                    "Turns the flashlight on.",
                     JSONObject().put("type", "object").put("properties", JSONObject())
                 )
                 "torch_off" -> modelDescription = functionDescription(
                     modelName,
-                    "Turns the flashlight off",
+                    "Turns the flashlight off.",
                     JSONObject().put("type", "object").put("properties", JSONObject())
                 )
                 "open_wifi_panel" -> modelDescription = functionDescription(
                     modelName,
-                    "Opens the WiFi settings.",
+                    "Opens the Wi-Fi settings.",
                     JSONObject().put("type", "object").put("properties", JSONObject())
                 )
                 "open_map" -> modelDescription = functionDescription(
@@ -304,19 +304,19 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
                             "properties",
                             JSONObject()
                                 .put(
-                                    "datetime",
-                                    JSONObject()
-                                        .put("type", "string")
-                                        .put("description", "The date and time of the event in the format YYYY-MM-DDTHH:MM:SS.")
-                                )
-                                .put(
                                     "title",
                                     JSONObject()
                                         .put("type", "string")
                                         .put("description", "The title of the event.")
                                 )
+                                .put(
+                                    "datetime",
+                                    JSONObject()
+                                        .put("type", "string")
+                                        .put("description", "The date and time of the event in the format YYYY-MM-DDTHH:MM:SS.")
+                                )
                         )
-                        .put("required", org.json.JSONArray().put("datetime").put("title"))
+                        .put("required", org.json.JSONArray().put("title").put("datetime"))
                 )
                 else -> {
                     val original = definitionsByName[internalName] ?: return@mapNotNull null
