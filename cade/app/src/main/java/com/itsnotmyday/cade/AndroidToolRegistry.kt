@@ -152,8 +152,8 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{} }"""))
         put(tool("get_power_state", "Получить дополнительные характеристики батареи: температуру, напряжение, источник питания и режим энергосбережения.",
             """{"type":"object","properties":{} }"""))
-        put(tool("open_map", "Открыть системное картографическое приложение с поиском места или координат.",
-            """{"type":"object","properties":{"query":{"type":"string","description":"Название места, адрес или координаты."}},"required":["query"]}"""))
+        put(tool("open_map", "Открыть системное картографическое приложение или найти в нём место и координаты.",
+            """{"type":"object","properties":{"query":{"type":"string","description":"Необязательное название места, адрес или координаты."}}}"""))
     }
 
     private fun tool(name: String, description: String, parameters: String) = JSONObject()
@@ -1392,13 +1392,21 @@ object AndroidToolRegistry {
     }
 
     private fun openMap(context: Context, args: JSONObject): String {
-        val query = args.getString("query").trim()
-        require(query.isNotBlank()) { "Укажи название места, адрес или координаты." }
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(query)}"))
+        val query = args.optString("query").trim()
+        val mapUri = if (query.isBlank()) {
+            Uri.parse("geo:0,0")
+        } else {
+            Uri.parse("geo:0,0?q=${Uri.encode(query)}")
+        }
+        val intent = Intent(Intent.ACTION_VIEW, mapUri)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (intent.resolveActivity(context.packageManager) == null) return "На устройстве не найдено картографическое приложение."
         launchExternalActivity(context, intent)
-        return "Открыл карту по запросу: $query."
+        return if (query.isBlank()) {
+            "Открыл картографическое приложение."
+        } else {
+            "Открыл карту по запросу: $query."
+        }
     }
 
     private fun searchWeb(context: Context, args: JSONObject): String {
