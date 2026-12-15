@@ -145,12 +145,18 @@ object LocalSkillCatalog {
         val hasAny: (List<String>) -> Boolean = { words -> words.any { it in text } }
 
         if ("device_control" in skillIds) {
+            val mentionsTorch = hasAny(listOf("фонар", "вспышк", "подсветку телефона", "фонарь телефона", "flashlight", "torch"))
+            val explicitTorchOff = hasAny(listOf("выключ", "отключ", "погаси", "потуш", "turn off", "switch off"))
+            val explicitTorchOn = hasAny(listOf("включ", "зажги", "вруби", "активируй", "turn on", "switch on"))
+            val negatedTorchOn = hasAny(listOf("не включ", "не зажиг", "не вруби", "don't turn on", "do not turn on"))
+
             when {
-                hasAny(listOf("фонар", "вспышк", "подсветку телефона", "фонарь телефона")) -> {
-                    val off = hasAny(listOf("выключ", "отключ", "погаси", "потуш"))
-                    add("device_control", if (off) "torch_off" else "torch_on")
-                }
-                hasAny(listOf("wi-fi", "wifi", "вайфай", "вай-фай")) ->
+                mentionsTorch && explicitTorchOff && !hasAny(listOf("не выключ", "не отключ", "don't turn off")) ->
+                    add("device_control", "torch_off")
+                mentionsTorch && explicitTorchOn && !negatedTorchOn ->
+                    add("device_control", "torch_on")
+                hasAny(listOf("wi-fi", "wifi", "вайфай", "вай-фай")) &&
+                    hasAny(listOf("открой", "открыть", "откройте", "перейди", "перейти", "покажи", "настройк", "open", "show")) ->
                     add("device_control", "open_wifi_panel")
                 hasAny(listOf("блютуз", "bluetooth")) ->
                     add("device_control", if (hasAny(listOf("включ", "активируй"))) "request_bluetooth_enable" else "get_bluetooth_status")
@@ -158,7 +164,8 @@ object LocalSkillCatalog {
                     add("device_control", if (hasAny(listOf("сколько", "какая", "проверь", "текущ"))) "get_brightness" else "set_brightness")
                 hasAny(listOf("громк", "звук", "тише", "погромче", "потише")) ->
                     add("device_control", if (hasAny(listOf("сколько", "какая", "проверь", "текущ"))) "get_volume" else "adjust_volume")
-                hasAny(listOf("настройк")) -> add("device_control", "open_settings")
+                hasAny(listOf("настройк")) ->
+                    add("device_control", "open_settings")
             }
         }
 
@@ -176,9 +183,13 @@ object LocalSkillCatalog {
         }
 
         if (selected.isEmpty() && "navigation" in skillIds) {
+            val showOnMap = Regex("(?iu)\\bпокаж\\w*\\b.*\\bна карте\\b").containsMatchIn(text)
             when {
                 hasAny(listOf("где я", "местополож", "геопозиц", "координат")) -> add("navigation", "get_location")
-                hasAny(listOf("карт", "маршрут", "адрес", "как добраться", "путь до")) -> add("navigation", "open_map")
+                showOnMap || hasAny(listOf(
+                    "открой карту", "открыть карту", "проложи маршрут", "построй маршрут",
+                    "как добраться", "найди ближайш", "show on map", "open map", "directions to"
+                )) -> add("navigation", "open_map")
                 hasAny(listOf("найди", "поищи", "интернет", "сайт")) -> add("navigation", "search_web")
             }
         }
