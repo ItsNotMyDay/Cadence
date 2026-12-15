@@ -11,6 +11,20 @@ Standalone Android client for Cade Gateway, which securely proxies requests to S
 
 ## Native Android tools
 
+The native action registry currently exposes 50 tools. The catalogue groups them into six local skills for the planned on-device FunctionGemma router:
+- `organizer`: notes, tasks, reminders, calendar, alarms and timers.
+- `communication`: contacts, calls and text sharing.
+- `device_control`: flashlight, volume, brightness, Wi-Fi panel, Bluetooth request and system settings.
+- `navigation`: last-known location, map search and web search.
+- `device_status`: battery, network, Bluetooth, volume, brightness, hardware and storage status.
+- `media`: app discovery/launch and camera launch.
+
+Additional device tools include `torch_on/off/status`, `get_volume`, `set_volume`, `adjust_volume`, `get_brightness`, `set_brightness`, `get_location`, `get_wifi_status`, `open_wifi_panel`, `get_bluetooth_status`, `request_bluetooth_enable`, `get_device_info`, `get_storage_status`, `get_power_state` and `open_map`.
+
+Android remains in control of restricted operations: Wi-Fi is not silently toggled, Bluetooth enablement uses the system confirmation flow, system brightness writes require the special write-settings access, and location requires user-granted location permission. The initial location tool reports the cached last-known fix together with its age and accuracy.
+
+The local-router contract is documented in [FUNCTIONGEMMA_ROUTER.md](../docs/FUNCTIONGEMMA_ROUTER.md). The FunctionGemma runtime and fine-tuning dataset are not included yet.
+
 Cade exposes native tools to models that support OpenAI-compatible function/tool calling:
 
 - `save_note` / `list_notes` / `update_note` / `delete_note` / `search_notes`: full local note CRUD and search in Cade's private app storage.
