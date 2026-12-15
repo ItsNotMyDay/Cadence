@@ -46,11 +46,6 @@ internal object CalendarCommandParser {
             "назначь(?:те)?|назначить|поставь(?:те)?|поставить|внеси(?:те)?|внести|" +
             "schedule|create|add|book)\\b"
     )
-    private val eventContext = Regex(
-        "(?iu)\\b(?:календар[ьяею]|событи[еяию]|встреч[уаеи]|мероприят[иея]|совещани[еяею]|" +
-            "звонок|при[её]м|визит|appointment|meeting|event)\\b"
-    )
-
     private val isoDate = Regex("(?iu)\\b(\\d{4})-(\\d{1,2})-(\\d{1,2})\\b")
     private val numericDate = Regex("(?iu)\\b(\\d{1,2})[./](\\d{1,2})[./](\\d{4})\\b")
     private val monthDate = Regex(
@@ -79,7 +74,7 @@ internal object CalendarCommandParser {
     private val leadingCommand = Regex(
         "(?iu)^\\s*(?:пожалуйста\\s+)?(?:добавь(?:те)?|добавить|создай(?:те)?|создать|" +
             "запланируй(?:те)?|запланировать|назначь(?:те)?|назначить|поставь(?:те)?|" +
-            "поставить|внеси(?:те)?|внести|schedule|create|add|book)\\s+"
+            "поставить|внеси(?:те)?|внести|schedule|create|add|book)\\s+(?:мне\\s+)?"
     )
     private val calendarFiller = Regex("(?iu)\\b(?:в\\s+)?календар[ьяею]\\b")
     private val leadingConnector = Regex("(?iu)^\\s*(?:(?:на|в|к|до|для)\\s+)+")
