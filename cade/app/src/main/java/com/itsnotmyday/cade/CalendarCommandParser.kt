@@ -88,6 +88,12 @@ internal object CalendarCommandParser {
     private val unsupportedTimeDeadline = Regex(
         "(?iu)\\b(?:до|by)\\s+\\d{1,2}[:.]\\d{2}\\b"
     )
+    private val unsupportedTimeWords = Regex(
+        "(?iu)\\b(?:в|к|at)\\s+(?:один|одна|одно|два|две|три|четыре|пять|шесть|семь|" +
+            "восемь|девять|десять|одиннадцать|двенадцать|пол(?:овина|овине|второго|третьего|" +
+            "четвертого|четв[её]ртого|пятого|шестого|седьмого|восьмого|девятого|десятого)|" +
+            "четверть|без\\s+четверти|полудню|полуночи)\\b"
+    )
 
     private val leadingCommand = Regex(
         "(?iu)^\\s*(?:пожалуйста\\s+)?(?:добавь(?:те)?|добавить|создай(?:те)?|создать|" +
@@ -130,7 +136,8 @@ internal object CalendarCommandParser {
         if (unsupportedRecurrence.containsMatchIn(message) ||
             unsupportedDuration.containsMatchIn(message) ||
             unsupportedTimeRange.containsMatchIn(message) ||
-            unsupportedTimeDeadline.containsMatchIn(message)
+            unsupportedTimeDeadline.containsMatchIn(message) ||
+            unsupportedTimeWords.containsMatchIn(message)
         ) return null
 
         val parsedDate = parseDate(message, now.toLocalDate()) ?: return null
