@@ -23,7 +23,7 @@ Additional device tools include `torch_on/off/status`, `get_volume`, `set_volume
 
 Android remains in control of restricted operations: Wi-Fi is not silently toggled, Bluetooth enablement uses the system confirmation flow, system brightness writes require the special write-settings access, and location requires user-granted location permission. The initial location tool reports the cached last-known fix together with its age and accuracy.
 
-The local-router contract is documented in [FUNCTIONGEMMA_ROUTER.md](../docs/FUNCTIONGEMMA_ROUTER.md). The FunctionGemma runtime and fine-tuning dataset are not included yet.
+The local-router contract is documented in [FUNCTIONGEMMA_ROUTER.md](../docs/FUNCTIONGEMMA_ROUTER.md), and installation/runtime details are in [FUNCTIONGEMMA_RUNTIME.md](../docs/FUNCTIONGEMMA_RUNTIME.md). Cade includes a LiteRT-LM runtime adapter and a private model manager. A ready-to-run .litertlm checkpoint must be imported or downloaded; raw Hugging Face .safetensors weights are not accepted. The fine-tuning dataset and training workflow are not included yet.
 
 Cade exposes native tools to models that support OpenAI-compatible function/tool calling:
 
