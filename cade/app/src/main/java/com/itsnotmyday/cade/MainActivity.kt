@@ -344,6 +344,7 @@ private fun CadeApp(
     var approvedCallPermissionPrompt by remember { mutableStateOf<String?>(null) }
     var pendingCallNeedsContacts by remember { mutableStateOf(true) }
     var pendingCalendarPermissionPrompt by remember { mutableStateOf<String?>(null) }
+    var pendingCalendarNeedsWrite by remember { mutableStateOf(false) }
     var approvedCalendarPermissionPrompt by remember { mutableStateOf<String?>(null) }
     val callPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val prompt = pendingCallPermissionPrompt
@@ -364,11 +365,17 @@ private fun CadeApp(
         pendingCalendarPermissionPrompt = null
         val readGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
         val writeGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
-        if (prompt != null && readGranted && writeGranted) {
+        val permissionsGranted = readGranted && (!pendingCalendarNeedsWrite || writeGranted)
+        if (prompt != null && permissionsGranted) {
             approvedCalendarPermissionPrompt = prompt
         } else if (prompt != null) {
-            errorMessage = "Для этого действия нужны разрешения на чтение и запись календаря."
+            errorMessage = if (pendingCalendarNeedsWrite) {
+                "Для этого действия нужны разрешения на чтение и запись календаря."
+            } else {
+                "Для просмотра календаря нужно разрешение на чтение."
+            }
         }
+        pendingCalendarNeedsWrite = false
     }
 
 
@@ -403,10 +410,20 @@ private fun CadeApp(
                 "передвинь", "обнови", "редактируй", "отредактируй", "удали", "удалить", "убери",
                 "отмени", "отменить", "сотри").any { it in normalizedCallPrompt }
         val calendarRequest = createsCalendarEvent || changesCalendarEvent
+        val mentionsCalendarData = listOf("календар", "событи", "встреч", "мои планы", "что запланировано").any {
+            it in normalizedCallPrompt
+        }
+        val calendarReadRequest = mentionsCalendarData && listOf(
+            "покажи", "показать", "найди", "найти", "список", "какие", "что", "посмотреть",
+            "просмотр", "мои планы", "что запланировано", "на сегодня", "на завтра"
+        ).any { it in normalizedCallPrompt }
+        val calendarAccessRequest = calendarRequest || calendarReadRequest
         val needCalendarRead = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED
-        val needCalendarWrite = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED
-        if (calendarRequest && (needCalendarRead || needCalendarWrite)) {
+        val needCalendarWrite = calendarRequest &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED
+        if (calendarAccessRequest && (needCalendarRead || needCalendarWrite)) {
             pendingCalendarPermissionPrompt = prompt
+            pendingCalendarNeedsWrite = calendarRequest
             val permissions = buildList {
                 if (needCalendarRead) add(Manifest.permission.READ_CALENDAR)
                 if (needCalendarWrite) add(Manifest.permission.WRITE_CALENDAR)
