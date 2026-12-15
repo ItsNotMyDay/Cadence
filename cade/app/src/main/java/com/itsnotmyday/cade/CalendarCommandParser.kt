@@ -71,7 +71,7 @@ internal object CalendarCommandParser {
     private val clockTime = Regex("(?iu)\\b(\\d{1,2})[:.](\\d{2})\\b")
     private val specialTime = Regex("(?iu)\\b(?:в|к|at)\\s+(полдень|полночь|noon|midnight)\\b")
     private val vagueTimeOfDay = Regex(
-        "(?iu)\\b(?:утром|вечером|дн[её]м|ночью|в\\s+обед|после\\s+обеда|" +
+        "(?iu)\\b(?:утром|вечером|дн[её]м|ночью|в\\s+обед|к\\s+обеду|после\\s+обеда|с\\s+утра|с\\s+вечера|" +
             "in\\s+the\\s+morning|in\\s+the\\s+evening|in\\s+the\\s+afternoon|at\\s+night|at\\s+lunch)\\b"
     )
     private val unsupportedRecurrence = Regex(
