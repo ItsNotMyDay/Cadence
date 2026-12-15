@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
@@ -206,6 +207,13 @@ private fun CadeApp(
     var apiKey by remember { mutableStateOf(prefs.getString("key", "") ?: "") }
     var model by remember { mutableStateOf(prefs.getString("model", "") ?: "") }
     var models by remember { mutableStateOf(listOf<String>()) }
+    val localRouterPrefs = remember { context.getSharedPreferences(LocalModelStore.PREFS_NAME, Context.MODE_PRIVATE) }
+    var localRouterEnabled by remember { mutableStateOf(localRouterPrefs.getBoolean(LocalModelStore.KEY_ENABLED, false)) }
+    var localModelUrl by remember { mutableStateOf("") }
+    var localModelToken by remember { mutableStateOf("") }
+    var localModelStatus by remember { mutableStateOf(LocalModelStore.modelStatus(context)) }
+    var localModelBusy by remember { mutableStateOf(false) }
+    var localModelProgress by remember { mutableStateOf<ModelTransferProgress?>(null) }
     var memoryEnabled by remember { mutableStateOf(prefs.getBoolean("memory_enabled", false)) }
     var showMemoryConsent by remember { mutableStateOf(!prefs.getBoolean("memory_consent_decided", false)) }
     var showClearMemoryConfirm by remember { mutableStateOf(false) }
@@ -497,6 +505,23 @@ private fun CadeApp(
     }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
         if (bitmap != null) scope.launch { pendingImageData = withContext(Dispatchers.Default) { encodeBitmap(bitmap) } }
+    }
+    val localModelPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            localModelBusy = true
+            localModelStatus = "Импортирую модель…"
+            try {
+                LiteRtFunctionGemmaRouter.release()
+                withContext(Dispatchers.IO) { LocalModelStore.importModel(context, uri) }
+                localModelStatus = LocalModelStore.modelStatus(context)
+                errorMessage = null
+            } catch (error: Throwable) {
+                localModelStatus = "Ошибка импорта: ${error.message ?: "неизвестная ошибка"}"
+            } finally {
+                localModelBusy = false
+                localModelProgress = null
+            }
+        }
     }
     val micPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -962,12 +987,20 @@ private fun CadeApp(
                                     }
                                 }
                             }
+                            LiteRtFunctionGemmaRouter.release()
                             CadeResponseService.clear(context)
                             withContext(Dispatchers.IO) { CadeDataCleaner.clearLocal(context) }
                             endpoint = ""
                             apiKey = ""
                             model = ""
                             models = emptyList()
+                            localRouterEnabled = false
+                            localModelUrl = ""
+                            localModelToken = ""
+                            localModelStatus = "Модель не установлена"
+                            localModelPrefsClear@ run {
+                                localRouterPrefs.edit().clear().apply()
+                            }
                             memoryEnabled = false
                             memorySyncEnabled = false
                             wakeWhenMinimized = false
@@ -1121,6 +1154,112 @@ private fun CadeApp(
                     OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API-ключ (если требуется)") }, singleLine = true)
                     Text("Endpoint должен поддерживать /models и /chat/completions. Используй приватный VPN.", style = MaterialTheme.typography.bodySmall)
                     Divider()
+                    Text("Локальная FunctionGemma", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Модель выбирает локальные Android-инструменты. Простые команды выполняются на телефоне без Gateway; сложные запросы передаются в Strata.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(localModelStatus, style = MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (localRouterEnabled) "Локальная маршрутизация включена" else "Локальная маршрутизация выключена")
+                            Text("Модель загружается в память только при первом локальном запросе.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(
+                            checked = localRouterEnabled,
+                            enabled = LocalModelStore.isInstalled(context) && !localModelBusy,
+                            onCheckedChange = { enabled ->
+                                localRouterEnabled = enabled
+                                localRouterPrefs.edit().putBoolean(LocalModelStore.KEY_ENABLED, enabled).apply()
+                                if (!enabled) scope.launch { LiteRtFunctionGemmaRouter.release() }
+                            }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = localModelUrl,
+                        onValueChange = { localModelUrl = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("HTTPS URL готового .litertlm файла") },
+                        placeholder = { Text("https://huggingface.co/.../resolve/main/model.litertlm") },
+                        singleLine = true,
+                        enabled = !localModelBusy
+                    )
+                    OutlinedTextField(
+                        value = localModelToken,
+                        onValueChange = { localModelToken = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Hugging Face token (необязательно)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        enabled = !localModelBusy
+                    )
+                    if (localModelBusy) {
+                        val progress = localModelProgress?.fraction
+                        if (progress != null) {
+                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                            Text(
+                                "${localModelProgress?.bytesDownloaded?.div(1024 * 1024) ?: 0} / ${localModelProgress?.totalBytes?.div(1024 * 1024) ?: 0} МБ",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            enabled = !localModelBusy,
+                            onClick = { localModelPickerLauncher.launch(arrayOf("*/*")) }
+                        ) { Text("Импортировать файл") }
+                        Button(
+                            enabled = !localModelBusy && localModelUrl.trim().isNotBlank(),
+                            onClick = {
+                                scope.launch {
+                                    localModelBusy = true
+                                    localModelProgress = null
+                                    localModelStatus = "Загружаю модель…"
+                                    try {
+                                        LiteRtFunctionGemmaRouter.release()
+                                        withContext(Dispatchers.IO) {
+                                            LocalModelStore.downloadModel(context, localModelUrl, localModelToken) { update ->
+                                                activity.runOnUiThread { localModelProgress = update }
+                                            }
+                                        }
+                                        localModelStatus = LocalModelStore.modelStatus(context)
+                                        errorMessage = null
+                                    } catch (error: Throwable) {
+                                        localModelStatus = "Ошибка загрузки: ${error.message ?: "неизвестная ошибка"}"
+                                    } finally {
+                                        localModelBusy = false
+                                        localModelProgress = null
+                                    }
+                                }
+                            }
+                        ) { Text("Скачать") }
+                    }
+                    Text(
+                        "Нужен готовый файл .litertlm. Исходный FunctionGemma 270M на Hugging Face опубликован в формате .safetensors — его нельзя загрузить в LiteRT-LM напрямую, сначала потребуется конвертация. Для закрытых репозиториев Hugging Face предварительно прими условия Gemma и укажи токен.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (LocalModelStore.isInstalled(context)) {
+                        TextButton(
+                            enabled = !localModelBusy,
+                            onClick = {
+                                scope.launch {
+                                    localModelBusy = true
+                                    try {
+                                        LiteRtFunctionGemmaRouter.release()
+                                        LocalModelStore.removeModel(context)
+                                        localRouterEnabled = false
+                                        localRouterPrefs.edit().putBoolean(LocalModelStore.KEY_ENABLED, false).apply()
+                                        localModelStatus = LocalModelStore.modelStatus(context)
+                                    } finally {
+                                        localModelBusy = false
+                                    }
+                                }
+                            }
+                        ) { Text("Удалить локальную модель") }
+                    }
                     Divider()
                     Text("Разрешения Android", style = MaterialTheme.typography.titleSmall)
                     Text("Каждое разрешение можно выдать отдельно. Cade не включает доступ без твоего действия.", style = MaterialTheme.typography.bodySmall)

@@ -19,9 +19,9 @@ sealed class LocalRouteDecision {
 }
 
 /**
- * Stable boundary between an on-device FunctionGemma router and the existing
- * Gateway chat-completion path. This contract intentionally contains no model
- * runtime: the on-device inference engine will be connected in a later step.
+ * Stable boundary between the on-device LiteRT-LM FunctionGemma router and
+ * the existing Gateway chat-completion path. LiteRtFunctionGemmaRouter provides
+ * the model runtime; this contract keeps routing independent from model APIs.
  */
 object LocalRouterContract {
     const val PROTOCOL_NAME = "cade-local-router"
@@ -126,9 +126,8 @@ object LocalActionExecutor {
 }
 
 /**
- * Model runtime adapter to be implemented with the selected on-device
- * inference backend (LiteRT/MediaPipe). Keeping it as an interface lets the
- * app compile and continue using Gateway before FunctionGemma is installed.
+ * Runtime-neutral interface implemented by LiteRtFunctionGemmaRouter.
+ * It keeps the request pipeline independent from the local model engine.
  */
 interface LocalIntentRouter {
     suspend fun route(

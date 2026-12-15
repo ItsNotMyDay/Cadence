@@ -1,88 +1,79 @@
-# Cade Local Function Router — implementation contract
+# Cade Local Function Router
 
-Status: foundation only. The FunctionGemma model runtime and fine-tuning dataset are intentionally deferred.
+Status: the native router contract, LiteRT-LM runtime adapter and local-first request path are implemented. The model file and fine-tuning dataset are not bundled.
 
-## Goal
+## Architecture
 
-Run a small on-device function-calling model before the existing Gateway request path:
+1. Cade receives the user message.
+2. A lightweight keyword filter selects candidate skills. It only narrows the available tool list; it does not choose the final action.
+3. LiteRT-LM runs FunctionGemma locally with the candidate Android function schemas and handoff_to_gateway.
+4. The local model returns structured function calls. Automatic tool execution in LiteRT-LM is disabled.
+5. Kotlin validates every tool name, asks for the existing native confirmation when needed, checks Android permissions and executes through LocalActionExecutor / AndroidToolRegistry.
+6. If the router hands off, returns no function, or cannot load the model, Cade falls back to the existing Gateway chat-completions path.
 
-1. The local router receives the original user message and the skill catalogue.
-2. It receives only relevant Android function definitions plus the synthetic `handoff_to_gateway` function.
-3. It returns one of:
-   - one or more local Android tool calls;
-   - a handoff to the configured Cade Gateway;
-   - a clarification request;
-   - no tool call (ordinary chat / fallback).
-4. Android actions are executed only by Kotlin through `LocalActionExecutor` and `AndroidToolRegistry`.
-5. Complex requests continue through the existing Gateway endpoint, API key, model selection, streaming and conversation-memory path.
+The router sees the latest user message only at this stage. Conversation-aware references, multi-step device-context collection and confidence calibration are future improvements.
 
-The router must never access Android APIs directly and must never be treated as a security boundary. Kotlin validates every tool name and argument and Android permissions remain authoritative.
-
-## Skills
+## Local skills
 
 | Skill ID | Scope |
 |---|---|
-| `organizer` | Notes, tasks, reminders, calendar, alarms and timers |
-| `communication` | Contacts, calls and share text |
-| `device_control` | Torch, volume, brightness, Wi-Fi panel, Bluetooth request and settings |
-| `navigation` | Location, map search and web search |
-| `device_status` | Battery, network, Bluetooth, audio, brightness, hardware and storage state |
-| `media` | Installed apps, app launch and camera launch |
+| organizer | Notes, tasks, reminders, calendar, alarms and timers |
+| communication | Contacts, calls and share text |
+| device_control | Torch, volume, brightness, Wi-Fi panel, Bluetooth request and settings |
+| navigation | Last-known location, map search and web search |
+| device_status | Battery, network, Bluetooth, audio, brightness, hardware and storage state |
+| media | Installed apps, app launch and camera launch |
 
-Use `LocalSkillCatalog.definitionsForSkills(ids)` to obtain OpenAI-compatible function schemas. This method appends the synthetic `handoff_to_gateway` tool. Skill metadata is available through `skillIndexJson()`.
+Use LocalSkillCatalog.definitionsForSkills(ids) to get OpenAI-compatible function schemas. The synthetic handoff_to_gateway function is added separately.
 
-## Handoff protocol
+## Handoff
 
-The local model calls `handoff_to_gateway(reason, requires_device_context)`. The original user text and full conversation history are retained by the caller; the model must not rewrite or replace the original request.
+The local model calls handoff_to_gateway(reason, requires_device_context) for general questions, explanations, planning, research, unsupported functions or requests that need Strata.
 
-`LocalRouterContract.createGatewayHandoff(...)` defines a versioned envelope:
-- protocol: `cade-local-router`
-- version: `1`
-- route: `gateway`
-- user_message: original user text
-- reason: local routing reason
-- history: prior conversation history
-- device_context: explicitly selected, minimum necessary results from local tools
+The current implementation preserves the original conversation and continues through the existing Gateway endpoint, token, model and streaming path. The model-generated handoff reason is not promoted into a system instruction. It does not send an unsupported new API envelope to Gateway.
 
-The envelope is an internal routing contract, not a new public Gateway endpoint. The implementation should feed the original user message and selected context into the existing chat-completions request, not POST this envelope to an unsupported endpoint.
+Mixed handoff and Android calls are rejected. The current first iteration does not yet support a multi-step plan such as “read calendar, then hand the results to Gateway”; it either executes the returned local call set or hands the message to Gateway.
 
-A handoff must be mutually exclusive with local tool calls in a single routing decision. If the user request needs device data before complex reasoning, the local model may first call read-only local tools, then hand off with those results included.
+## Model lifecycle
 
-## New Android functions in this phase
+- Runtime: Google LiteRT-LM Android, pinned to 0.20.1.
+- Engine backend: CPU with 2–4 threads for broad device compatibility.
+- Engine initialization is lazy and occurs off the UI thread, on the first eligible local request.
+- Engine stays loaded while local routing is enabled; it is released when routing is disabled, the model is replaced, the model is removed, or Cade's full data wipe runs.
+- Maximum route generation: 128 tokens.
+- Native Android actions remain the single source of truth for permissions and execution.
 
-- Flashlight: `torch_on`, `torch_off`, `torch_status`
-- Volume: `get_volume`, `set_volume`, `adjust_volume`
-- Brightness: `get_brightness`, `set_brightness`
-- Location: `get_location` (returns last-known position and its age; it does not claim that a cached location is live)
-- Wi-Fi: `get_wifi_status`, `open_wifi_panel`
-- Bluetooth: `get_bluetooth_status`, `request_bluetooth_enable`
-- Device: `get_device_info`, `get_storage_status`, `get_power_state`
-- Maps: `open_map`
+## Model file format
 
-Android restrictions are respected:
-- Wi-Fi is not silently toggled; Android 10+ blocks third-party `setWifiEnabled`, so Cade opens the system Wi-Fi panel.
-- Bluetooth enablement is requested through Android's confirmation activity.
-- Global brightness writes require special `WRITE_SETTINGS` access.
-- Location requires user-granted location permission. The initial function reports last-known location with age and accuracy, not a guaranteed fresh fix.
-- Flashlight may become unavailable while the camera or another app owns camera resources.
-- Notification, alarm, calendar, contacts and call confirmations stay in native Kotlin.
+Cade imports or downloads a ready-to-run .litertlm file into private app storage: files/local-models/functiongemma.litertlm.
 
-## Shared execution
+The model manager accepts:
+- an Android document picker import;
+- a direct HTTPS URL ending in .litertlm;
+- an optional Bearer token for gated model hosts such as Hugging Face.
 
-The current Gateway tool-calling loop and future local FunctionGemma loop must execute calls through `LocalActionExecutor`. This preserves the same confirmation prompts and native operation implementation regardless of which model chose the function.
+The installer streams to a temporary file, checks size and available storage, then commits the completed file. The current guard is 1 MB minimum and 2 GB maximum.
 
-## Deferred
+A Hugging Face .safetensors checkpoint cannot be loaded directly by LiteRT-LM. The base google/functiongemma-270m-it checkpoint is distributed in the Hugging Face weights format; it must first be converted/exported to the LiteRT-LM .litertlm format using the official Google AI Edge conversion workflow. Do not rename a .safetensors file to .litertlm.
 
-- FunctionGemma model packaging/runtime (LiteRT or MediaPipe adapter).
-- Dataset generation, Russian utterance coverage and SFT/LoRA.
-- Skill prediction model and confidence thresholds.
-- Offline model installation and model lifecycle.
-- End-to-end local-first integration into `CadeResponseService`.
+Google also publishes task-fine-tuned Mobile Actions .litertlm artifacts. Those can be used as a runtime smoke test, but they are not the same checkpoint as the untuned base FunctionGemma and their tool behavior is tuned for their own action set.
 
-## Acceptance checks for this foundation
+## Current limitations
 
-- Android module compiles.
-- Existing 33 tools remain present.
-- New functions are discoverable by skill and in the full Android registry.
-- Unknown tool names and mixed handoff/local calls are rejected.
-- The old Gateway function-calling path still uses the shared native executor.
+- No model checkpoint is bundled or downloaded automatically.
+- The router currently processes the latest user message, not the full conversation context.
+- Candidate-skill filtering is a deterministic keyword prefilter; FunctionGemma selects the specific tool and arguments.
+- CPU backend is the initial compatibility path. GPU/NPU delegate selection and device-specific benchmarking remain future work.
+- No dataset generation, SFT or LoRA is included in this stage.
+- A local runtime error falls back to Gateway rather than blocking normal chat.
+
+## Android safety
+
+- The model never calls Android APIs directly.
+- Unknown function names and mixed routing decisions are rejected.
+- Local execution goes through LocalActionExecutor.
+- System confirmations and Android runtime/special permissions remain mandatory.
+- Wi-Fi is not silently toggled; Android's system panel is used.
+- Bluetooth enablement uses the system confirmation activity.
+- Global brightness writes require special WRITE_SETTINGS access.
+- Location requires user-granted location permission and currently returns a cached last-known fix with age and accuracy, not a guaranteed live fix.
