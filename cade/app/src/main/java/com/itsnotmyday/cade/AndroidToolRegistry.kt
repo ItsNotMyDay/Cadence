@@ -1323,7 +1323,7 @@ object AndroidToolRegistry {
     }
 
     private fun bluetoothAdapter(context: Context): BluetoothAdapter? {
-        val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        val manager = context.getSystemService(BluetoothManager::class.java) ?: return null
         return manager.adapter
     }
 
