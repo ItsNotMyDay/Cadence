@@ -68,6 +68,7 @@ class CadeResponseService : Service() {
                     if (responseJob?.isActive != true) {
                         getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                             .putString(KEY_STATUS, "cancelled")
+                            .putString(KEY_PROGRESS, "")
                             .putString(KEY_ERROR, "")
                             .putBoolean(KEY_RUNNING, false)
                             .putString(KEY_PENDING_CONFIRMATION, "")
@@ -117,6 +118,7 @@ class CadeResponseService : Service() {
                     prefs.edit()
                         .putString(KEY_ERROR, error.message ?: "Не удалось получить ответ от модели.")
                         .putString(KEY_STATUS, "error")
+                        .putString(KEY_PROGRESS, "")
                         .putBoolean(KEY_RUNNING, false)
                         .apply()
                     showCompletionNotification("Не удалось получить ответ", error.message ?: "Проверь подключение к модели.")
@@ -150,6 +152,7 @@ class CadeResponseService : Service() {
             .putString(KEY_CONVERSATION_ID, conversationId)
             .putString(KEY_RESPONSE, "")
             .putString(KEY_ERROR, "")
+            .putString(KEY_PROGRESS, "Подготавливаю запрос…")
             .putString(KEY_PENDING_CONFIRMATION, "")
             .putString(KEY_STATUS, "running")
             .putBoolean(KEY_RUNNING, true)
@@ -165,18 +168,26 @@ class CadeResponseService : Service() {
         var gatewayHistory = history
         var localHandled = false
 
-        if (localRouterEnabled && latestUserText.isNotBlank() && LocalModelStore.isInstalled(applicationContext)) {
-            updateForegroundNotification("Определяю локальное действие…", showConfirmationActions = false)
+        if (!localRouterEnabled) {
+            updateProgressStatus("Локальная маршрутизация выключена — готовлю запрос для старшей модели…")
+        } else if (latestUserText.isBlank()) {
+            updateProgressStatus("В запросе нет текста для локальной маршрутизации…")
+        } else if (!LocalModelStore.isInstalled(applicationContext)) {
+            updateProgressStatus("Локальная модель не установлена — перехожу к старшей модели…")
+        } else {
+            updateProgressStatus("Проверяю доступные локальные навыки…")
             val decision = try {
                 LiteRtFunctionGemmaRouter.configure(applicationContext)
-                LiteRtFunctionGemmaRouter.route(latestUserText, LocalSkillCatalog.skillIds())
+                LiteRtFunctionGemmaRouter.route(
+                    latestUserText,
+                    LocalSkillCatalog.skillIds(),
+                    onStatus = { status -> updateProgressStatus(status) }
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                updateForegroundNotification(
-                    "Локальная модель недоступна. Переключаюсь на Gateway…",
-                    showConfirmationActions = false
-                )
+                val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+                updateProgressStatus("Ошибка локальной модели: $detail. Перехожу к старшей…")
                 null
             }
 
@@ -188,10 +199,7 @@ class CadeResponseService : Service() {
                         currentCoroutineContext().ensureActive()
                         val actionKey = call.name + ":" + call.arguments.toString()
                         if (!seen.add(actionKey)) continue
-                        updateForegroundNotification(
-                            "Выполняю локально: ${call.name}",
-                            showConfirmationActions = false
-                        )
+                        updateProgressStatus(localActionProgress(call.name))
                         val result = LocalActionExecutor.execute(
                             applicationContext,
                             call.name,
@@ -204,20 +212,28 @@ class CadeResponseService : Service() {
                     localHandled = true
                 }
                 is LocalRouteDecision.Clarify -> {
+                    updateProgressStatus("Подготавливаю уточняющий вопрос…")
                     response.append(decision.question)
                     localHandled = true
                 }
                 is LocalRouteDecision.HandoffToGateway -> {
+                    updateProgressStatus("Передаю запрос старшей модели через Gateway…")
                     // The handoff reason is model-generated and untrusted.
                     // Preserve the original conversation without promoting it
                     // into a system instruction for the Gateway model.
                     gatewayHistory = history
                 }
-                LocalRouteDecision.NoToolCall, null -> Unit
+                LocalRouteDecision.NoToolCall -> {
+                    updateProgressStatus("Локальная модель не выбрала инструмент — передаю запрос старшей…")
+                }
+                null -> {
+                    // The exact local error is already shown in the progress status.
+                }
             }
         }
 
         if (!localHandled) {
+            updateProgressStatus("Отправляю запрос старшей модели через Gateway…")
             val client = OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -231,7 +247,10 @@ class CadeResponseService : Service() {
                 model = request.getString("model"),
                 history = gatewayHistory,
                 confirmAction = { prompt -> confirmInNotification(prompt) },
-                onCallCreated = { call -> activeCall = call }
+                onCallCreated = { call ->
+                    activeCall = call
+                    updateProgressStatus("Ожидаю ответ старшей модели…")
+                }
             ) { delta ->
                 response.append(delta)
                 prefs.edit()
@@ -246,7 +265,7 @@ class CadeResponseService : Service() {
                 .apply()
         }
 
-        currentCoroutineContext().ensureActive()
+                currentCoroutineContext().ensureActive()
         if (request.optBoolean("memory_enabled") && !request.optBoolean("incognito")) {
             val display = request.optJSONArray("display_messages") ?: JSONArray()
             val saved = mutableListOf<Pair<String, String>>()
@@ -264,6 +283,7 @@ class CadeResponseService : Service() {
         prefs.edit()
             .putString(KEY_RESPONSE, response.toString())
             .putString(KEY_STATUS, "complete")
+            .putString(KEY_PROGRESS, "")
             .putBoolean(KEY_RUNNING, false)
             .putString(KEY_PENDING_CONFIRMATION, "")
             .putLong(KEY_UPDATED_AT, System.currentTimeMillis())
@@ -298,6 +318,66 @@ class CadeResponseService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+    }
+
+    private fun updateProgressStatus(message: String) {
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PROGRESS, message)
+            .putLong(KEY_UPDATED_AT, System.currentTimeMillis())
+            .apply()
+        updateForegroundNotification(message, showConfirmationActions = false)
+    }
+
+    private fun localActionProgress(toolName: String): String = when (toolName) {
+        "torch_on" -> "Включаю фонарик…"
+        "torch_off" -> "Выключаю фонарик…"
+        "torch_status" -> "Проверяю состояние фонарика…"
+        "set_volume" -> "Настраиваю громкость…"
+        "adjust_volume" -> "Изменяю громкость…"
+        "get_volume" -> "Проверяю громкость…"
+        "set_brightness" -> "Настраиваю яркость экрана…"
+        "get_brightness" -> "Проверяю яркость экрана…"
+        "open_wifi_panel" -> "Открываю настройки Wi-Fi…"
+        "request_bluetooth_enable" -> "Запрашиваю включение Bluetooth…"
+        "get_wifi_status" -> "Проверяю подключение Wi-Fi…"
+        "get_bluetooth_status" -> "Проверяю Bluetooth…"
+        "open_settings" -> "Открываю системные настройки…"
+        "get_device_status" -> "Собираю сведения о состоянии телефона…"
+        "get_device_info" -> "Проверяю модель и версию Android…"
+        "get_storage_status" -> "Проверяю свободное место…"
+        "get_power_state" -> "Проверяю режим питания…"
+        "save_note" -> "Сохраняю заметку…"
+        "list_notes", "search_notes" -> "Ищу заметки…"
+        "update_note" -> "Обновляю заметку…"
+        "delete_note" -> "Удаляю заметку…"
+        "create_task" -> "Создаю задачу…"
+        "list_tasks" -> "Загружаю список задач…"
+        "complete_task" -> "Отмечаю задачу выполненной…"
+        "delete_task" -> "Удаляю задачу…"
+        "schedule_reminder" -> "Создаю напоминание…"
+        "list_reminders" -> "Проверяю напоминания…"
+        "update_reminder" -> "Обновляю напоминание…"
+        "cancel_reminder" -> "Отменяю напоминание…"
+        "set_alarm" -> "Устанавливаю будильник…"
+        "show_alarms" -> "Открываю список будильников…"
+        "update_alarm" -> "Изменяю будильник…"
+        "delete_alarm" -> "Отключаю будильник…"
+        "set_timer" -> "Запускаю таймер…"
+        "create_calendar_event" -> "Добавляю событие в календарь…"
+        "open_calendar" -> "Открываю календарь…"
+        "list_calendar_events", "search_calendar_events" -> "Ищу события в календаре…"
+        "update_calendar_event" -> "Изменяю событие календаря…"
+        "delete_calendar_event" -> "Удаляю событие из календаря…"
+        "search_contacts" -> "Ищу контакт…"
+        "call_contact" -> "Готовлю телефонный вызов…"
+        "share_text" -> "Готовлю текст для отправки…"
+        "get_location" -> "Определяю последнюю известную геопозицию…"
+        "open_map" -> "Открываю карту…"
+        "search_web" -> "Готовлю веб-поиск…"
+        "list_apps" -> "Получаю список приложений…"
+        "open_app" -> "Открываю приложение…"
+        "open_camera" -> "Открываю камеру…"
+        else -> "Выполняю локальное действие…"
     }
 
     private fun updateForegroundNotification(message: String, showConfirmationActions: Boolean) {
@@ -427,6 +507,7 @@ class CadeResponseService : Service() {
         const val KEY_CONVERSATION_ID = "conversation_id"
         const val KEY_DISPLAY_MESSAGES = "display_messages"
         const val KEY_RESPONSE = "response_text"
+        const val KEY_PROGRESS = "progress_text"
         const val KEY_ERROR = "error"
         const val KEY_STATUS = "status"
         const val KEY_RUNNING = "running"
