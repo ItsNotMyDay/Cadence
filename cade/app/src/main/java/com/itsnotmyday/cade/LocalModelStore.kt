@@ -182,7 +182,8 @@ object LocalModelStore {
 
     suspend fun removeModel(context: Context) = withContext(Dispatchers.IO) {
         val directory = File(context.filesDir, DIRECTORY_NAME)
-        directory.listFiles()?.forEach { it.delete() }
+        directory.listFiles()?.forEach { it.deleteRecursively() }
+        File(context.cacheDir, "litertlm-cache").deleteRecursively()
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .remove(KEY_MODEL_INSTALLED_AT)
             .remove(KEY_MODEL_SOURCE)
@@ -207,6 +208,7 @@ object LocalModelStore {
 
     private fun commitModel(context: Context, temp: File, target: File, source: String) {
         require(temp.isFile && temp.length() >= MIN_MODEL_BYTES) { "Файл модели не прошёл базовую проверку размера." }
+        File(context.cacheDir, "litertlm-cache").deleteRecursively()
         if (target.exists() && !target.delete()) error("Не удалось заменить предыдущую модель.")
         if (!temp.renameTo(target)) {
             temp.copyTo(target, overwrite = true)
