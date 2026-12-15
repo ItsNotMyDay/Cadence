@@ -7,11 +7,11 @@ Status: the native router contract, LiteRT-LM runtime adapter and local-first re
 1. Cade receives the user message.
 2. A lightweight keyword filter selects candidate skills and one or two concrete tools.
 3. The Google Mobile Actions adapter limits this checkpoint to the five Cade actions mapped to its training functions: flashlight on/off, Wi-Fi settings, map search and calendar event creation. Cade-only tools are handed directly to Gateway until a Cade-specific fine-tune exists.
-4. Russian flashlight and Wi-Fi commands are normalized to the short English phrases used by the Mobile Actions task. Map commands are normalized to an English instruction; MapQueryParser extracts the destination from Russian and English navigation phrasing while preserving the original place spelling. Calendar requests keep the original request and include the current local date and time in the expected ISO format.
+4. Russian flashlight and Wi-Fi commands are normalized to the short English phrases used by the Mobile Actions task. Map commands are normalized to an English instruction; MapQueryParser extracts the destination from Russian and English navigation phrasing while preserving the original place spelling. Calendar creation is selected only when the user explicitly asks to add/schedule an event and CalendarCommandParser can extract a title and exact date; it resolves supported relative dates against the device's local date and uses only unambiguous times.
 5. LiteRT-LM receives compact schemas matching the Mobile Actions function names, descriptions, property order and parameter shapes.
 6. The system instruction is the exact FunctionGemma developer prompt. LiteRT-LM's FunctionGemma template renders it as a developer turn and appends the function declarations to that same turn.
 7. The app does not enable LiteRT-LM constrained decoding or pass `ToolChoice.Required`: the packaged Android runtime reports that LLGuidance/FST constraints are unavailable. FunctionGemma therefore makes normal unconstrained function predictions from the registered declarations.
-8. If FunctionGemma returns no call or inference fails for a single unambiguous flashlight, Wi-Fi-settings or map command, Cade uses a narrow deterministic local fallback. Explicit map requests are also stabilized after inference: a Gateway handoff or an incorrect model-generated query is replaced with the destination parsed from the original user message. A bare “open map” command launches the map app without inventing a destination. These calls still pass through LocalActionExecutor and its native permission/confirmation checks.
+8. If FunctionGemma returns no call or inference fails for a single unambiguous flashlight, Wi-Fi-settings, map, or fully parsed calendar-creation command, Cade uses a narrow deterministic local fallback. Explicit map requests are also stabilized after inference: a Gateway handoff or an incorrect model-generated query is replaced with the destination parsed from the original user message. A bare “open map” command launches the map app without inventing a destination. These calls still pass through LocalActionExecutor and its native permission/confirmation checks. For calendar creation, the original user's exact title/date/time takes precedence over unconstrained model output.
 9. The local model returns structured function calls. Automatic tool execution in LiteRT-LM is disabled.
 10. Cade maps Google's function names back to native tool names, validates every call, then executes through LocalActionExecutor / AndroidToolRegistry. Existing Android permissions and confirmations remain in force.
 11. Unsupported actions and general questions continue to the existing Gateway chat-completions path.
@@ -48,7 +48,7 @@ Mixed handoff and Android calls are rejected. The current first iteration does n
 - Maximum route generation: 128 tokens.
 - Mobile Actions sampling follows the Google AI Edge Gallery defaults: topK 64, topP 0.95 and temperature 0.
 - The Mobile Actions Q8 artifact has a 1024-token context; do not send complete skill schemas or verbose system instructions.
-- FunctionGemma is required to call a tool only after Cade's deterministic filter finds exactly one explicit supported action. Calendar calls remain unconstrained until Russian date extraction is validated.
+- FunctionGemma is used only when Cade's deterministic filter finds one supported action. Because the packaged runtime has no constrained decoding, the router also retains narrow deterministic fallbacks for explicit flashlight, Wi-Fi, map and fully parsed calendar commands.
 - Native Android actions remain the single source of truth for permissions and execution.
 
 ## Model file format
@@ -70,9 +70,9 @@ Google also publishes a gated, task-fine-tuned Mobile Actions checkpoint in `lit
 
 - No model checkpoint is bundled or downloaded automatically.
 - The router currently processes the latest user message, not the full conversation context.
-- Candidate-skill and concrete-tool filtering are deterministic keyword prefilters; FunctionGemma selects arguments and confirms the tool call.
+- Candidate-skill and concrete-tool filtering are deterministic prefilters. FunctionGemma receives only the selected Mobile Actions tools; MapQueryParser and CalendarCommandParser replace model-guessed destinations or date/time values when the original request is unambiguous.
 - The installed Mobile Actions fine-tune is only used for flashlight on/off, Wi-Fi settings, map search and calendar event creation. Google Mobile Actions also includes contact creation and email sending, but Cade does not expose those functions. Other Cade tools are handed to Gateway rather than sent to a model that was not trained for them.
-- Russian normalization is deterministic for flashlight and Wi-Fi. MapQueryParser handles common “show on map”, “where is”, “how to get to”, route and nearest-place phrasing; parser cases are covered by JVM unit tests. Calendar normalization is a prompt adapter, not a full Russian date parser; validate calendar calls on-device before relying on them.
+- Russian normalization is deterministic for flashlight and Wi-Fi. MapQueryParser handles common map and navigation phrasing. CalendarCommandParser handles explicit event creation with numeric/ISO dates, Russian month names, today/tomorrow/day-after-tomorrow, relative day counts, weekdays, and explicit clock times. Calendar queries and ambiguous date/time requests are handed to Gateway rather than being misrouted into event creation. Parser cases are covered by JVM unit tests; the system calendar write permission flow still needs on-device validation.
 - CPU backend is the initial compatibility path. GPU/NPU delegate selection and device-specific benchmarking remain future work.
 - No dataset generation, SFT or LoRA is included in this stage.
 - A local runtime error falls back to Gateway rather than blocking normal chat.
