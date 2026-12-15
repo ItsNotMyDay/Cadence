@@ -146,14 +146,18 @@ object LocalSkillCatalog {
 
         if ("device_control" in skillIds) {
             val mentionsTorch = hasAny(listOf("фонар", "вспышк", "подсветку телефона", "фонарь телефона", "flashlight", "torch"))
-            val explicitTorchOff = hasAny(listOf("выключ", "отключ", "погаси", "потуш", "turn off", "switch off"))
-            val explicitTorchOn = hasAny(listOf("включ", "зажги", "вруби", "активируй", "turn on", "switch on"))
-            val negatedTorchOn = hasAny(listOf("не включ", "не зажиг", "не вруби", "don't turn on", "do not turn on"))
+            val explicitTorchOff = Regex(
+                "(?iu)\\b(?:выключи|выключить|выключите|отключи|отключить|отключите|погаси|потуши|turn off|switch off)\\b"
+            ).containsMatchIn(text)
+            val explicitTorchOn = Regex(
+                "(?iu)\\b(?:включи|включить|включите|зажги|зажечь|зажгите|вруби|врубить|врубите|активируй|активировать|turn on|switch on)\\b"
+            ).containsMatchIn(text)
 
             when {
-                mentionsTorch && explicitTorchOff && !hasAny(listOf("не выключ", "не отключ", "don't turn off")) ->
+                mentionsTorch && explicitTorchOff && !hasAny(listOf("не выключ", "не отключ", "don't turn off", "do not turn off")) ->
                     add("device_control", "torch_off")
-                mentionsTorch && explicitTorchOn && !negatedTorchOn ->
+                mentionsTorch && explicitTorchOn &&
+                    !hasAny(listOf("не включ", "не зажиг", "не вруби", "don't turn on", "do not turn on")) ->
                     add("device_control", "torch_on")
                 hasAny(listOf("wi-fi", "wifi", "вайфай", "вай-фай")) &&
                     hasAny(listOf("открой", "открыть", "откройте", "перейди", "перейти", "покажи", "настройк", "open", "show")) ->
