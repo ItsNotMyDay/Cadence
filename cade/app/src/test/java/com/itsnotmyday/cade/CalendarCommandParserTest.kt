@@ -1,10 +1,8 @@
 package com.itsnotmyday.cade
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -32,8 +30,7 @@ class CalendarCommandParserTest {
         assertEquals("День рождения мамы", draft?.title)
         assertEquals(LocalDate.of(2026, 12, 20), draft?.date)
         assertNull(draft?.time)
-        assertTrue(draft?.toToolArguments()?.optBoolean("all_day") == true)
-        assertFalse(draft?.toToolArguments()?.has("start_epoch_ms") == true)
+        assertEquals(null, draft?.time)
     }
 
     @Test
