@@ -485,6 +485,7 @@ private object FunctionGemmaMobileActionsAdapter {
         modelTools: Set<String>,
         decision: LocalRouteDecision
     ): LocalRouteDecision {
+        if ("open_map" !in candidateTools) return decision
         val fallback = deterministicFallback(userMessage, candidateTools, modelTools) ?: return decision
         return when (decision) {
             is LocalRouteDecision.ExecuteLocal ->
@@ -506,6 +507,7 @@ private object FunctionGemmaMobileActionsAdapter {
         modelTools: Set<String>,
         decision: LocalRouteDecision
     ): LocalRouteDecision {
+        if ("create_calendar_event" !in candidateTools) return decision
         return deterministicFallback(userMessage, candidateTools, modelTools) ?: decision
     }
 }
