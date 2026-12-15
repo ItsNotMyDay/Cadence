@@ -343,6 +343,7 @@ private fun CadeApp(
     var pendingCallPermissionPrompt by remember { mutableStateOf<String?>(null) }
     var approvedCallPermissionPrompt by remember { mutableStateOf<String?>(null) }
     var pendingCallNeedsContacts by remember { mutableStateOf(true) }
+    var pendingCallNeedsPhone by remember { mutableStateOf(false) }
     var pendingCalendarPermissionPrompt by remember { mutableStateOf<String?>(null) }
     var pendingCalendarNeedsWrite by remember { mutableStateOf(false) }
     var approvedCalendarPermissionPrompt by remember { mutableStateOf<String?>(null) }
@@ -352,15 +353,21 @@ private fun CadeApp(
     val callPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         val prompt = pendingCallPermissionPrompt
         pendingCallPermissionPrompt = null
-        val phoneGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        val phoneGranted = !pendingCallNeedsPhone ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
         val contactsGranted = !pendingCallNeedsContacts ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
         if (prompt != null && phoneGranted && contactsGranted) {
             approvedCallPermissionPrompt = prompt
         } else if (prompt != null) {
-            errorMessage = "Для звонка нужны разрешения на телефонные вызовы" +
-                if (pendingCallNeedsContacts) " и чтение контактов." else "."
+            val missing = buildList {
+                if (pendingCallNeedsPhone && !phoneGranted) add("телефонные вызовы")
+                if (pendingCallNeedsContacts && !contactsGranted) add("чтение контактов")
+            }
+            errorMessage = "Не выданы разрешения: ${missing.joinToString(" и ")}."
         }
+        pendingCallNeedsPhone = false
+        pendingCallNeedsContacts = false
     }
 
     val localToolPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
@@ -487,6 +494,7 @@ private fun CadeApp(
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED
         if (needPhonePermission || needContactsPermission) {
             pendingCallPermissionPrompt = prompt
+            pendingCallNeedsPhone = needPhonePermission
             pendingCallNeedsContacts = needsContactRead
             val permissions = buildList {
                 if (needPhonePermission) add(Manifest.permission.CALL_PHONE)
