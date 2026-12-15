@@ -41,6 +41,8 @@ class MapQueryParserTest {
     fun extractsEnglishMapQuery() {
         assertEquals("Central Park", MapQueryParser.extractQuery("Show Central Park on the map"))
         assertEquals("Eiffel Tower", MapQueryParser.extractQuery("Where is Eiffel Tower?"))
+        assertTrue(MapQueryParser.isMapIntent("Show Central Park on the map"))
+        assertTrue(MapQueryParser.isMapIntent("Open map"))
     }
 
     @Test
