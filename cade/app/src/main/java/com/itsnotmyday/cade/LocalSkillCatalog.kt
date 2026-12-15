@@ -156,7 +156,8 @@ object LocalSkillCatalog {
             when {
                 mentionsTorch && explicitTorchOff && !hasAny(listOf("не выключ", "не отключ", "don't turn off", "do not turn off")) ->
                     add("device_control", "torch_off")
-                mentionsTorch && explicitTorchOn && !negatedTorchOn ->
+                mentionsTorch && explicitTorchOn &&
+                    !hasAny(listOf("не включ", "не зажиг", "не вруби", "don't turn on", "do not turn on")) ->
                     add("device_control", "torch_on")
                 hasAny(listOf("wi-fi", "wifi", "вайфай", "вай-фай")) &&
                     hasAny(listOf("открой", "открыть", "откройте", "перейди", "перейти", "покажи", "настройк", "open", "show")) ->
