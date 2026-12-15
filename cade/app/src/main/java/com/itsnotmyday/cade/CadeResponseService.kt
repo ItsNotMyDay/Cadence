@@ -170,6 +170,8 @@ class CadeResponseService : Service() {
             val decision = try {
                 LiteRtFunctionGemmaRouter.configure(applicationContext)
                 LiteRtFunctionGemmaRouter.route(latestUserText, LocalSkillCatalog.skillIds())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Throwable) {
                 updateForegroundNotification(
                     "Локальная модель недоступна. Переключаюсь на Gateway…",

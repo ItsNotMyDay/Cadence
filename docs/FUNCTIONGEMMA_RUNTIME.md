@@ -21,7 +21,11 @@ The file is installed into Cade's private app storage. It is not stored in Downl
 
 The base FunctionGemma HF repository currently exposes the model checkpoint as .safetensors. That is not directly loadable by LiteRT-LM. It must be converted first using the Google AI Edge / LiteRT export workflow. The app deliberately refuses a .safetensors upload/download instead of accepting a file that cannot run.
 
-The litert-community/functiongemma-270m-ft-mobile-actions repository provides ready-to-run .litertlm artifacts for testing the runtime interface. This is a task-fine-tuned Mobile Actions model, not the untuned base FunctionGemma. Use it only as a separate smoke-test checkpoint if you want to test the runtime before converting the base model.
+The `litert-community/functiongemma-270m-ft-mobile-actions` Hugging Face repository provides a ready-to-run CPU checkpoint named `mobile_actions_q8_ekv1024.litertlm` (about 289 MB). The Settings screen has a button that fills in its direct HTTPS download URL.
+
+This repository is gated by the Gemma license: first open [the model page](https://huggingface.co/litert-community/functiongemma-270m-ft-mobile-actions), accept the terms, then create a Hugging Face read token and paste it into Cade's token field.
+
+This is a task-fine-tuned Google Mobile Actions checkpoint, not a Cade-specific model. It is suitable for verifying model download, LiteRT-LM initialization and the local tool-call pipeline. It was not trained on Cade's 50 tool definitions, so successful execution of every Cade tool is not expected. Do not use its results as a quality benchmark for the final router.
 
 ## Enable local routing
 
