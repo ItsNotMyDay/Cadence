@@ -236,6 +236,13 @@ private fun CadeApp(
     var pendingImageData by remember { mutableStateOf<String?>(null) }
     val responsePrefs = remember { context.getSharedPreferences(CadeResponseService.PREFS, Context.MODE_PRIVATE) }
     var busy by remember(conversationId) { mutableStateOf(CadeResponseService.isRunning(context, conversationId)) }
+    var progressStatus by remember(conversationId) {
+        mutableStateOf(
+            if (responsePrefs.getString(CadeResponseService.KEY_CONVERSATION_ID, null) == conversationId)
+                responsePrefs.getString(CadeResponseService.KEY_PROGRESS, "").orEmpty()
+            else ""
+        )
+    }
     var errorMessage by remember(conversationId) {
         mutableStateOf(
             if (responsePrefs.getString(CadeResponseService.KEY_CONVERSATION_ID, null) == conversationId)
@@ -260,12 +267,14 @@ private fun CadeApp(
     DisposableEffect(responsePrefs, conversationId) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == CadeResponseService.KEY_RESPONSE || key == CadeResponseService.KEY_STATUS ||
-                key == CadeResponseService.KEY_ERROR || key == CadeResponseService.KEY_DISPLAY_MESSAGES ||
-                key == CadeResponseService.KEY_CONVERSATION_ID || key == CadeResponseService.KEY_RUNNING) {
+                key == CadeResponseService.KEY_ERROR || key == CadeResponseService.KEY_PROGRESS ||
+                key == CadeResponseService.KEY_DISPLAY_MESSAGES || key == CadeResponseService.KEY_CONVERSATION_ID ||
+                key == CadeResponseService.KEY_RUNNING) {
                 activity.runOnUiThread {
                     if (responsePrefs.getString(CadeResponseService.KEY_CONVERSATION_ID, null) == conversationId) {
                         loadBackgroundConversation(context, conversationId)?.let { messages = it }
                         busy = CadeResponseService.isRunning(context, conversationId)
+                        progressStatus = responsePrefs.getString(CadeResponseService.KEY_PROGRESS, "").orEmpty()
                         errorMessage = responsePrefs.getString(CadeResponseService.KEY_ERROR, null)?.takeIf { it.isNotBlank() }
                         if (!busy) historyChats = CadeMemoryStore.listConversations(context)
                     }
@@ -405,6 +414,7 @@ private fun CadeApp(
         val visibleMessages = historyMessages + ChatMessage("assistant", "")
         messages = visibleMessages
         busy = true
+        progressStatus = "Подготавливаю запрос…"
         errorMessage = null
 
         val toolHistory = buildList {
@@ -823,7 +833,13 @@ private fun CadeApp(
                                         if (message.text.isNotBlank()) {
                                             SelectionContainer { Text(message.text) }
                                         } else if (busy && message.role == "assistant") {
-                                            Text("…")
+                                            Text(
+                                                progressStatus.ifBlank { "Обрабатываю запрос…" },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                 }

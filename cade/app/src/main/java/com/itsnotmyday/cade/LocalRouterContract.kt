@@ -141,6 +141,7 @@ object LocalActionExecutor {
 interface LocalIntentRouter {
     suspend fun route(
         userMessage: String,
-        availableSkills: Set<String>
+        availableSkills: Set<String>,
+        onStatus: (String) -> Unit = {}
     ): LocalRouteDecision
 }
