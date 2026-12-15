@@ -18,9 +18,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /**
  * On-device FunctionGemma router backed by LiteRT-LM.
@@ -55,14 +52,16 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
         onStatus("Подбираю подходящие инструменты…")
         val candidateSkills = LocalSkillCatalog.selectCandidateSkills(userMessage)
             .intersect(availableSkills)
-        if (candidateSkills.isEmpty()) {
+        val candidateTools = LocalSkillCatalog.selectCandidateToolNames(userMessage, candidateSkills)
+        if (candidateTools.isEmpty()) {
             onStatus("Подходящего локального инструмента не нашёл — передаю запрос старшей модели…")
             return@withLock LocalRouteDecision.HandoffToGateway(
-                reason = "The request does not match a supported local Android skill.",
+                reason = "The request does not match a supported local Android action.",
                 requiresDeviceContext = false
             )
         }
 
+        onStatus("Готовлю ${candidateTools.size} компактных описания инструментов…")
         onStatus("Запускаю FunctionGemma на телефоне…")
         val activeEngine = try {
             ensureEngine(context, modelPath)
@@ -75,19 +74,12 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
             )
         }
 
-        onStatus("Подготавливаю список локальных действий…")
-        val tools = buildToolProviders(candidateSkills)
-        val currentDateTime = ZonedDateTime.now()
-        val temporalContext = currentDateTime.format(
-            DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm:ss z", Locale("ru"))
-        ) + "; часовой пояс: " + currentDateTime.zone.id
+        onStatus("Подготавливаю компактные схемы выбранных действий…")
+        val tools = buildToolProviders(candidateTools)
         val conversation = withContext(Dispatchers.IO) {
             activeEngine.createConversation(
                 ConversationConfig(
-                    systemInstruction = Contents.of(
-                        ROUTER_SYSTEM_PROMPT + "\nТекущие дата и время телефона: " + temporalContext +
-                            ". Используй их для понимания относительных дат, например «сегодня» и «завтра»."
-                    ),
+                    systemInstruction = Contents.of(ROUTER_SYSTEM_PROMPT),
                     tools = tools,
                     samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.1),
                     automaticToolCalling = false,
@@ -186,44 +178,88 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
         return engine ?: error("LiteRT-LM did not initialize the FunctionGemma engine.")
     }
 
-    private fun buildToolProviders(skillIds: Set<String>): List<com.google.ai.edge.litertlm.ToolProvider> {
-        val definitions = LocalSkillCatalog.definitionsForSkills(skillIds)
-        val providers = mutableListOf<com.google.ai.edge.litertlm.ToolProvider>()
-        for (index in 0 until definitions.length()) {
-            val wrapper = definitions.optJSONObject(index) ?: continue
-            val function = wrapper.optJSONObject("function") ?: continue
-            val openApiDescription = JSONObject()
-                .put("name", function.optString("name"))
-                .put("description", function.optString("description"))
-                .put("parameters", function.optJSONObject("parameters") ?: JSONObject().put("type", "object"))
+    private fun buildToolProviders(toolNames: Set<String>): List<com.google.ai.edge.litertlm.ToolProvider> {
+        val registry = AndroidToolRegistry.definitions()
+        val definitionsByName = buildMap {
+            for (index in 0 until registry.length()) {
+                val function = registry.optJSONObject(index)?.optJSONObject("function") ?: continue
+                val name = function.optString("name")
+                if (name.isNotBlank()) put(name, function)
+            }
+        }
+
+        return toolNames.mapNotNull { internalName ->
+            val modelName = when (internalName) {
+                "torch_on" -> "turn_on_flashlight"
+                "torch_off" -> "turn_off_flashlight"
+                "open_wifi_panel" -> "open_wifi_settings"
+                "open_map" -> "show_map"
+                else -> internalName
+            }
+
+            val modelDescription: JSONObject
+            when (internalName) {
+                "torch_on" -> modelDescription = functionDescription(modelName, "Turn on the phone flashlight.", JSONObject().put("type", "object").put("properties", JSONObject()))
+                "torch_off" -> modelDescription = functionDescription(modelName, "Turn off the phone flashlight.", JSONObject().put("type", "object").put("properties", JSONObject()))
+                "open_wifi_panel" -> modelDescription = functionDescription(modelName, "Open Android Wi-Fi settings.", JSONObject().put("type", "object").put("properties", JSONObject()))
+                "open_map" -> modelDescription = functionDescription(modelName, "Show a place on the map.", JSONObject()
+                    .put("type", "object")
+                    .put("properties", JSONObject().put("query", JSONObject().put("type", "string")))
+                    .put("required", org.json.JSONArray().put("query")))
+                "create_calendar_event" -> modelDescription = functionDescription(modelName, "Create a calendar event.", JSONObject()
+                    .put("type", "object")
+                    .put("properties", JSONObject()
+                        .put("title", JSONObject().put("type", "string"))
+                        .put("datetime", JSONObject().put("type", "string")))
+                    .put("required", org.json.JSONArray().put("title").put("datetime")))
+                else -> {
+                    val original = definitionsByName[internalName] ?: return@mapNotNull null
+                    val schema = compactSchema(original.optJSONObject("parameters") ?: JSONObject().put("type", "object"))
+                    modelDescription = functionDescription(
+                        modelName,
+                        original.optString("description").take(72),
+                        schema
+                    )
+                }
+            }
+
             val openApiTool = object : OpenApiTool {
-                override fun getToolDescriptionJsonString(): String = openApiDescription.toString()
+                override fun getToolDescriptionJsonString(): String = modelDescription.toString()
 
                 override fun execute(paramsJsonString: String): String =
                     """{"error":"Automatic tool execution is disabled. Cade must execute tools through LocalActionExecutor."}"""
             }
-            providers += tool(openApiTool)
+            tool(openApiTool)
         }
-        return providers
+    }
+
+    private fun functionDescription(name: String, description: String, parameters: JSONObject): JSONObject =
+        JSONObject()
+            .put("name", name)
+            .put("description", description)
+            .put("parameters", parameters)
+
+    /** Drop verbose schema annotations so tool metadata costs as few context tokens as possible. */
+    private fun compactSchema(source: JSONObject): JSONObject {
+        val compact = JSONObject()
+        val iterator = source.keys()
+        while (iterator.hasNext()) {
+            val key = iterator.next()
+            if (key in setOf("description", "title", "minimum", "maximum", "examples", "default", "format")) continue
+            val value = source.opt(key)
+            when (value) {
+                is JSONObject -> compact.put(key, compactSchema(value))
+                is org.json.JSONArray -> compact.put(key, value)
+                else -> if (value != null && value != JSONObject.NULL) compact.put(key, value)
+            }
+        }
+        return compact
     }
 
     private const val ROUTER_SYSTEM_PROMPT = """
-You are Cade's on-device intent router. You are NOT a chat assistant and must not answer the user conversationally.
-
-The user may speak Russian. Understand the user's intent even if the wording is informal or contains speech-recognition mistakes.
-
-Choose exactly one routing outcome:
-- Call one or more provided Android functions when the request is a simple phone action covered by the available tools.
-- Call handoff_to_gateway for explanations, general knowledge, reasoning, planning, research, unsupported capabilities, or any task requiring a large language model.
-- If an essential detail is missing for a destructive or ambiguous action, do not guess. Call handoff_to_gateway so the larger assistant can clarify.
-
-Rules:
-- Never invent tool names or arguments.
-- Do not claim that an action succeeded. You only choose the function; Cade executes it and reports the result.
-- Prefer the narrowest available function set. Do not call tools unrelated to the request.
-- Do not create a note when the user asks for a calendar event.
-- Do not route a simple flashlight, volume, battery, Bluetooth, app-launch, alarm, timer, contact or calendar operation to the Gateway if the relevant function is available.
-- For any non-trivial question or multi-step planning request, call handoff_to_gateway.
-- Output function calls only. Do not produce natural-language explanations.
+You route short Android commands to the provided function.
+Understand Russian and English commands.
+Call the single best matching function. Do not answer in prose.
+Never invent function names or arguments. If no function matches, return no call.
 """
 }
