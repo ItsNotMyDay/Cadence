@@ -18,7 +18,7 @@ object CadeDataCleaner {
             deleteNotificationChannel("cade_voice")
         }
 
-        listOf("cade", "cade_local_tools", "cade_memory").forEach { name ->
+        listOf("cade", "cade_local_tools", "cade_local_router", "cade_memory").forEach { name ->
             context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
         }
 
