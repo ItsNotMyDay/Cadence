@@ -183,7 +183,7 @@ object LocalSkillCatalog {
         }
 
         if (selected.isEmpty() && "navigation" in skillIds) {
-            val showOnMap = Regex("(?iu)\\bпокаж\\w*\\b.*\\bна карте\\b").containsMatchIn(text)
+            val showOnMap = Regex("(?iu)покаж[а-яё]*.*на карте").containsMatchIn(text)
             when {
                 hasAny(listOf("где я", "местополож", "геопозиц", "координат")) -> add("navigation", "get_location")
                 showOnMap || hasAny(listOf(
