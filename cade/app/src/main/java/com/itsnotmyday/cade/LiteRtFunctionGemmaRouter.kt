@@ -98,7 +98,12 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
             append("Для действий и получения сведений с телефона ОБЯЗАТЕЛЬНО используй подходящий Android-инструмент, если он доступен. ")
             append("Не говори, что действие выполнено, пока инструмент не вернул успешный результат. ")
             append("Используй только зарегистрированные инструменты; не выдумывай их названия, аргументы, ID заметок, задач, напоминаний или событий. ")
+            append("Для звонка человеку используй call_contact; для поиска телефона в адресной книге — search_contacts. ")
+            append("Для создания события календаря используй create_calendar_event с date в формате YYYY-MM-DD. ")
+            append("Если время не указано, передай all_day=true и не выдумывай время; если время указано, передай start_epoch_ms. ")
+            append("Для просмотра событий сначала используй list_calendar_events или search_calendar_events. ")
             append("Для изменения или удаления сначала найди запись и используй настоящий ID из результата. ")
+            append("Для повторяющегося события передавай instance_begin_epoch_ms и instance_end_epoch_ms именно из результата поиска. ")
             append("При неоднозначности задай уточняющий вопрос, а не угадывай. ")
             append("Если действие требует разрешения или подтверждения, дождись результата приложения и сообщи его пользователю. ")
             append("В этом режиме все вычисления выполняются локально; не пытайся обращаться к Cade Gateway. ")
@@ -428,7 +433,9 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
             val description = functionDescription(
                 name = name,
                 description = function.optString("description"),
-                parameters = compactSchema(function.optJSONObject("parameters") ?: JSONObject().put("type", "object"))
+                // Keep parameter descriptions: they often contain crucial date,
+                // permission and safety requirements for a tool's arguments.
+                parameters = JSONObject((function.optJSONObject("parameters") ?: JSONObject().put("type", "object")).toString())
             )
             val provider = object : OpenApiTool {
                 override fun getToolDescriptionJsonString(): String = description.toString()
