@@ -36,7 +36,7 @@ Mixed handoff and Android calls are rejected. The current first iteration does n
 
 ## Model lifecycle
 
-- Runtime: Google LiteRT-LM Android, pinned to 0.20.2.
+- Runtime: Google LiteRT-LM Android, pinned to 0.20.1.
 - Engine backend: CPU with 2–4 threads for broad device compatibility.
 - Engine initialization is lazy and occurs off the UI thread, on the first eligible local request.
 - Engine stays loaded while local routing is enabled; it is released when routing is disabled, the model is replaced, the model is removed, or Cade's full data wipe runs.
