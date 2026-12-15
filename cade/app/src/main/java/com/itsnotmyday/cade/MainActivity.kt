@@ -1032,9 +1032,8 @@ private fun CadeApp(
                             models = emptyList()
                             localRouterEnabled = false
                             localModelStatus = "Модель не установлена"
-                            localModelPrefsClear@ run {
-                                localRouterPrefs.edit().clear().apply()
-                            }
+                            localRouterPrefs.edit().clear().apply()
+                            permissionStates = loadPermissionStates(context)
                             memoryEnabled = false
                             memorySyncEnabled = false
                             wakeWhenMinimized = false
@@ -1179,7 +1178,7 @@ private fun CadeApp(
                             }
                         }
                     ) { Text("Синхронизировать сейчас") }
-                    Text("Синхронизация двусторонняя: более новая версия чата сохраняется. Требуется настроенный Gateway и доступ к компьютеру по локальной сети.", style = MaterialTheme.typography.bodySmall)
+                    Text("Двусторонняя синхронизация текстовых переписок с Cade Gateway.", style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { showClearMemoryConfirm = true }) { Text("Удалить всю локальную память") }
                     TextButton(onClick = { deleteRemoteOnFullWipe = memorySyncEnabled; showFullWipeConfirm = true }) { Text("Полностью очистить все данные Cade") }
                     Divider()
