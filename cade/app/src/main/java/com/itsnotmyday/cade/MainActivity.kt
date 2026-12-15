@@ -422,7 +422,9 @@ private fun CadeApp(
         ).any { it in normalizedCallPrompt }
         val explicitContactSearch = listOf(
             "найди контакт", "найти контакт", "покажи контакт", "покажи контакты",
-            "найди номер", "найти номер", "номер телефона", "телефон контакта", "найди человека в контактах"
+            "найди номер", "найти номер", "номер телефона", "телефон контакта",
+            "покажи телефон", "телефон у", "номер у", "какой номер у", "найди телефон",
+            "найди человека в контактах"
         ).any { it in normalizedCallPrompt }
         val hasDirectNumber = AndroidToolRegistry.isPhoneNumberInput(prompt) || Regex("""(?:\+?\d[\d\s().-]{5,})""").containsMatchIn(prompt)
         val createsCalendarEvent = listOf(
