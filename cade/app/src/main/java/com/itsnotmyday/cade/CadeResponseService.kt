@@ -88,7 +88,7 @@ class CadeResponseService : Service() {
             return START_NOT_STICKY
         }
 
-        startAsForeground("Подключаюсь к модели…")
+        startAsForeground("Обрабатываю запрос…")
         responseJob = serviceScope.launch {
             val requestFile = requestFile(jobId)
             try {
