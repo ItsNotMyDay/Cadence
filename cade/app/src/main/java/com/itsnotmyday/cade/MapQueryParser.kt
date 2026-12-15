@@ -17,6 +17,8 @@ internal object MapQueryParser {
         Regex("(?iu)\\bгде\\s+(?:находится|находятся|расположен|расположена|расположено|расположены)\\b"),
         Regex("(?iu)\\bнайди(?:те)?\\s+ближайш[а-яё]*\\b"),
         Regex("(?iu)\\bshow(?:\\s+me)?\\s+on\\s+(?:the\\s+)?map\\b"),
+        Regex("(?iu)\\bshow\\s+.+\\s+on\\s+(?:the\\s+)?map\\b"),
+        Regex("(?iu)\\bshow\\s+map\\b"),
         Regex("(?iu)\\bopen\\s+(?:the\\s+)?map\\b"),
         Regex("(?iu)\\bdirections\\s+to\\b"),
         Regex("(?iu)\\bwhere\\s+is\\b")
