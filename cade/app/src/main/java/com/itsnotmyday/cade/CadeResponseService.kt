@@ -98,6 +98,7 @@ class CadeResponseService : Service() {
                 if (cancelRequested) {
                     getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                         .putString(KEY_STATUS, "cancelled")
+                        .putString(KEY_PROGRESS, "")
                         .putString(KEY_ERROR, "")
                         .putBoolean(KEY_RUNNING, false)
                         .putString(KEY_PENDING_CONFIRMATION, "")
@@ -109,6 +110,7 @@ class CadeResponseService : Service() {
                 if (cancelRequested) {
                     getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                         .putString(KEY_STATUS, "cancelled")
+                        .putString(KEY_PROGRESS, "")
                         .putString(KEY_ERROR, "")
                         .putBoolean(KEY_RUNNING, false)
                         .putString(KEY_PENDING_CONFIRMATION, "")
@@ -167,12 +169,16 @@ class CadeResponseService : Service() {
             .orEmpty()
         var gatewayHistory = history
         var localHandled = false
+        var localRouteExplanation: String? = null
 
         if (!localRouterEnabled) {
+            localRouteExplanation = "Локальная маршрутизация выключена"
             updateProgressStatus("Локальная маршрутизация выключена — готовлю запрос для старшей модели…")
         } else if (latestUserText.isBlank()) {
+            localRouteExplanation = "В запросе нет текста для локальной маршрутизации"
             updateProgressStatus("В запросе нет текста для локальной маршрутизации…")
         } else if (!LocalModelStore.isInstalled(applicationContext)) {
+            localRouteExplanation = "Локальная модель не установлена"
             updateProgressStatus("Локальная модель не установлена — перехожу к старшей модели…")
         } else {
             updateProgressStatus("Проверяю доступные локальные навыки…")
@@ -187,7 +193,8 @@ class CadeResponseService : Service() {
                 throw cancelled
             } catch (error: Throwable) {
                 val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
-                updateProgressStatus("Ошибка локальной модели: $detail. Перехожу к старшей…")
+                localRouteExplanation = "Локальная модель не запустилась: ${detail.take(180)}"
+                updateProgressStatus("$localRouteExplanation. Перехожу к старшей…")
                 null
             }
 
@@ -217,6 +224,9 @@ class CadeResponseService : Service() {
                     localHandled = true
                 }
                 is LocalRouteDecision.HandoffToGateway -> {
+                    localRouteExplanation = if (decision.reason.contains("does not match supported local", ignoreCase = true))
+                        "Не найден подходящий локальный навык"
+                    else "Локальная модель решила передать запрос старшей модели"
                     updateProgressStatus("Передаю запрос старшей модели через Gateway…")
                     // The handoff reason is model-generated and untrusted.
                     // Preserve the original conversation without promoting it
@@ -224,6 +234,7 @@ class CadeResponseService : Service() {
                     gatewayHistory = history
                 }
                 LocalRouteDecision.NoToolCall -> {
+                    localRouteExplanation = "Локальная модель не выбрала инструмент"
                     updateProgressStatus("Локальная модель не выбрала инструмент — передаю запрос старшей…")
                 }
                 null -> {
@@ -233,13 +244,17 @@ class CadeResponseService : Service() {
         }
 
         if (!localHandled) {
-            updateProgressStatus("Отправляю запрос старшей модели через Gateway…")
+            val gatewayProgress = localRouteExplanation?.let {
+                "$it. Отправляю запрос старшей модели через Gateway…"
+            } ?: "Отправляю запрос старшей модели через Gateway…"
+            updateProgressStatus(gatewayProgress)
             val client = OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .build()
 
-            ToolCallingClient.complete(
+            try {
+                ToolCallingClient.complete(
                 context = applicationContext,
                 client = client,
                 endpoint = request.getString("endpoint"),
@@ -249,14 +264,24 @@ class CadeResponseService : Service() {
                 confirmAction = { prompt -> confirmInNotification(prompt) },
                 onCallCreated = { call ->
                     activeCall = call
-                    updateProgressStatus("Ожидаю ответ старшей модели…")
+                    val waitingStatus = localRouteExplanation?.let {
+                        "$it. Ожидаю ответ старшей модели…"
+                    } ?: "Ожидаю ответ старшей модели…"
+                    updateProgressStatus(waitingStatus)
                 }
-            ) { delta ->
+                ) { delta ->
                 response.append(delta)
                 prefs.edit()
                     .putString(KEY_RESPONSE, response.toString())
                     .putLong(KEY_UPDATED_AT, System.currentTimeMillis())
                     .apply()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+                val routeNote = localRouteExplanation?.let { "$it. " }.orEmpty()
+                throw IllegalStateException("${routeNote}Gateway недоступен: $detail", error)
             }
         } else {
             prefs.edit()
@@ -265,7 +290,7 @@ class CadeResponseService : Service() {
                 .apply()
         }
 
-                currentCoroutineContext().ensureActive()
+        currentCoroutineContext().ensureActive()
         if (request.optBoolean("memory_enabled") && !request.optBoolean("incognito")) {
             val display = request.optJSONArray("display_messages") ?: JSONArray()
             val saved = mutableListOf<Pair<String, String>>()
