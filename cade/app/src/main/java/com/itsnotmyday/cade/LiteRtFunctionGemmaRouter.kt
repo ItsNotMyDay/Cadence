@@ -73,6 +73,9 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
             .filter { it.role == "system" }
             .mapNotNull { it.content as? String }
             .filter { it.isNotBlank() }
+            .filterNot {
+                it.startsWith("Ты Cade — помощник с доступом к инструментам Android на этом телефоне.")
+            }
         val systemPrompt = buildString {
             append("Ты Cade — локальный ИИ-помощник, работающий непосредственно на Android-телефоне. ")
             append("Отвечай на русском языке, если пользователь не попросил другой язык. ")
