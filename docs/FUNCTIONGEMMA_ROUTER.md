@@ -48,7 +48,7 @@ Mixed handoff and Android calls are rejected. The current first iteration does n
 - Maximum route generation: 128 tokens.
 - Mobile Actions sampling follows the Google AI Edge Gallery defaults: topK 64, topP 0.95 and temperature 0.
 - The Mobile Actions Q8 artifact has a 1024-token context; do not send complete skill schemas or verbose system instructions.
-- FunctionGemma is required to call a tool only after Cade's deterministic filter finds exactly one explicit supported action. Calendar calls remain unconstrained until Russian date extraction is validated.
+- FunctionGemma is used only when Cade's deterministic filter finds one supported action. Because the packaged runtime has no constrained decoding, the router also retains narrow deterministic fallbacks for explicit flashlight, Wi-Fi, map and fully parsed calendar commands.
 - Native Android actions remain the single source of truth for permissions and execution.
 
 ## Model file format
@@ -70,7 +70,7 @@ Google also publishes a gated, task-fine-tuned Mobile Actions checkpoint in `lit
 
 - No model checkpoint is bundled or downloaded automatically.
 - The router currently processes the latest user message, not the full conversation context.
-- Candidate-skill and concrete-tool filtering are deterministic keyword prefilters; FunctionGemma selects arguments and confirms the tool call.
+- Candidate-skill and concrete-tool filtering are deterministic prefilters. FunctionGemma receives only the selected Mobile Actions tools; MapQueryParser and CalendarCommandParser replace model-guessed destinations or date/time values when the original request is unambiguous.
 - The installed Mobile Actions fine-tune is only used for flashlight on/off, Wi-Fi settings, map search and calendar event creation. Google Mobile Actions also includes contact creation and email sending, but Cade does not expose those functions. Other Cade tools are handed to Gateway rather than sent to a model that was not trained for them.
 - Russian normalization is deterministic for flashlight and Wi-Fi. MapQueryParser handles common map and navigation phrasing. CalendarCommandParser handles explicit event creation with numeric/ISO dates, Russian month names, today/tomorrow/day-after-tomorrow, relative day counts, weekdays, and explicit clock times. Calendar queries and ambiguous date/time requests are handed to Gateway rather than being misrouted into event creation. Parser cases are covered by JVM unit tests; the system calendar write permission flow still needs on-device validation.
 - CPU backend is the initial compatibility path. GPU/NPU delegate selection and device-specific benchmarking remain future work.
