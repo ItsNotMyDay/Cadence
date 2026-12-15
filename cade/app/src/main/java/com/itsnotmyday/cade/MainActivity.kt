@@ -1184,6 +1184,14 @@ private fun CadeApp(
                         singleLine = true,
                         enabled = !localModelBusy
                     )
+                    TextButton(
+                        enabled = !localModelBusy,
+                        onClick = {
+                            localModelUrl = "https://huggingface.co/litert-community/functiongemma-270m-ft-mobile-actions/resolve/main/mobile_actions_q8_ekv1024.litertlm"
+                        }
+                    ) {
+                        Text("Подставить тестовую FunctionGemma Mobile Actions (~289 МБ)")
+                    }
                     OutlinedTextField(
                         value = localModelToken,
                         onValueChange = { localModelToken = it },
@@ -1237,7 +1245,7 @@ private fun CadeApp(
                         ) { Text("Скачать") }
                     }
                     Text(
-                        "Нужен готовый файл .litertlm. Исходный FunctionGemma 270M на Hugging Face опубликован в формате .safetensors — его нельзя загрузить в LiteRT-LM напрямую, сначала потребуется конвертация. Для закрытых репозиториев Hugging Face предварительно прими условия Gemma и укажи токен.",
+                        "Для проверки можно скачать готовый Mobile Actions checkpoint (~289 МБ): он уже собран для LiteRT-LM, но дообучен под набор функций Google, а не под инструменты Cade. Поэтому он проверяет загрузку и общий цикл вызова, но не гарантирует правильный выбор всех функций Cade. Перед загрузкой открой страницу модели на Hugging Face, прими условия Gemma и укажи read-токен. Базовые веса google/functiongemma-270m-it в .safetensors нельзя загрузить напрямую — их сначала нужно конвертировать в .litertlm.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
