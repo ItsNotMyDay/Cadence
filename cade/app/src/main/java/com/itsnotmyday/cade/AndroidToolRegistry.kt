@@ -112,8 +112,8 @@ object AndroidToolRegistry {
             """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"""))
         put(tool("list_apps", "Получить список приложений, которые можно запустить на этом устройстве, с их названиями и package name.",
             """{"type":"object","properties":{} }"""))
-        put(tool("open_settings", "Открыть соответствующий раздел системных настроек Android.",
-            """{"type":"object","properties":{"section":{"type":"string","enum":["wifi","bluetooth","location","display","sound","date_time","apps","general"]}},"required":["section"]}"""))
+        put(tool("open_settings", "Открыть соответствующий раздел системных настроек Android, в том числе разрешения Cade и специальный доступ для изменения яркости.",
+            """{"type":"object","properties":{"section":{"type":"string","enum":["wifi","bluetooth","location","display","sound","date_time","apps","permissions","brightness_permission","general"]}},"required":["section"]}"""))
         put(tool("open_app", "Открыть установленное приложение по его package name, если Android разрешает запуск.",
             """{"type":"object","properties":{"package_name":{"type":"string"}},"required":["package_name"]}"""))
         put(tool("open_camera", "Открыть стандартную камеру Android. Съёмка и сохранение контролируются пользователем.",
