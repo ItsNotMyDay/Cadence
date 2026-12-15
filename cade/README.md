@@ -11,14 +11,28 @@ Standalone Android client for Cade Gateway, which securely proxies requests to S
 
 ## Native Android tools
 
+The native action registry currently exposes 50 tools. The catalogue groups them into six local skills for the planned on-device FunctionGemma router:
+- `organizer`: notes, tasks, reminders, calendar, alarms and timers.
+- `communication`: contacts, calls and text sharing.
+- `device_control`: flashlight, volume, brightness, Wi-Fi panel, Bluetooth request and system settings.
+- `navigation`: last-known location, map search and web search.
+- `device_status`: battery, network, Bluetooth, volume, brightness, hardware and storage status.
+- `media`: app discovery/launch and camera launch.
+
+Additional device tools include `torch_on/off/status`, `get_volume`, `set_volume`, `adjust_volume`, `get_brightness`, `set_brightness`, `get_location`, `get_wifi_status`, `open_wifi_panel`, `get_bluetooth_status`, `request_bluetooth_enable`, `get_device_info`, `get_storage_status`, `get_power_state` and `open_map`.
+
+Android remains in control of restricted operations: Wi-Fi is not silently toggled, Bluetooth enablement uses the system confirmation flow, system brightness writes require the special write-settings access, and location requires user-granted location permission. The initial location tool reports the cached last-known fix together with its age and accuracy.
+
+The local-router contract is documented in [FUNCTIONGEMMA_ROUTER.md](../docs/FUNCTIONGEMMA_ROUTER.md). The FunctionGemma runtime and fine-tuning dataset are not included yet.
+
 Cade exposes native tools to models that support OpenAI-compatible function/tool calling:
 
 - `save_note` / `list_notes` / `update_note` / `delete_note` / `search_notes`: full local note CRUD and search in Cade's private app storage.
-- `set_alarm` / `set_timer`: schedule alarms and timers inside Cade in the background. The Clock app is not opened; at the scheduled time Cade displays a high-priority notification with the alarm sound and vibration. Android 12+ requires one-time special access «Будильники и напоминания» in Cade settings.
+- `set_alarm` / `set_timer`: send Android Clock intents (`ACTION_SET_ALARM` / `ACTION_SET_TIMER`) with `EXTRA_SKIP_UI` so the system Clock app can create the alarm or timer without intentionally showing its setup screen. The exact behavior depends on the Clock app installed by the device manufacturer.
 - `create_task` / `list_tasks` / `complete_task` / `delete_task`: local task CRUD, with optional due date. Task due dates are informational and do not automatically notify yet.
 - `schedule_reminder` / `list_reminders` / `cancel_reminder`: schedule, inspect and cancel local Android notifications. The first schedule request asks for Android notification permission. Reminders use inexact `AlarmManager.setAndAllowWhileIdle` alarms to avoid requesting special exact-alarm access; delivery can be delayed by Doze or manufacturer battery restrictions. Pending reminders are restored after device reboot and app replacement.
-- `create_calendar_event`: opens the system calendar event form; the user confirms saving.
-- `open_calendar` / `list_calendar_events`: open the calendar or read events in a requested date range. Reading requires the Android runtime permission; the first call requests access and the model must retry after the user responds.
+- `create_calendar_event`: writes an event directly through `CalendarContract` after calendar write permission has been granted. Events without a user-specified time are all-day events.
+- `open_calendar` / `list_calendar_events` / `search_calendar_events` / `update_calendar_event` / `delete_calendar_event`: open, read, search, update and remove calendar entries. Read/write operations require the respective Android runtime permissions; recurring events are handled via the system calendar UI to select an occurrence or the whole series.
 - `search_contacts`: search contacts by name and return matching phone numbers. Requires the Android runtime contacts permission, requested by Android on first use.
 - `call_contact`: place a phone call to a contact by name. Optional `phone_number` selects one of several numbers saved for that contact. Cade must resolve exactly one contact and one phone number, show a separate confirmation with the name and number, then request the Android `CALL_PHONE` runtime permission if needed. If the name or number is ambiguous, no call is made and Cade asks the user to clarify.
 - `get_device_status`: report battery level/charging and active network transport without accessing personal data.

@@ -112,12 +112,7 @@ object ToolCallingClient {
                     if (!executedActions.add(actionKey)) {
                         "Это действие уже было обработано в рамках текущего сообщения. Не запускай его повторно; сообщи пользователю результат предыдущего вызова."
                     } else {
-                        val confirmation = AndroidToolRegistry.confirmationPrompt(context, call.name, args)
-                        if (confirmation != null && !confirmAction(confirmation)) {
-                            "Пользователь отклонил действие. Никаких изменений не выполнено."
-                        } else {
-                            AndroidToolRegistry.execute(context, call.name, args)
-                        }
+                        LocalActionExecutor.execute(context, call.name, args, confirmAction)
                     }
                 } catch (e: Exception) {
                     "Ошибка инструмента: ${e.message ?: "неизвестная ошибка"}"

@@ -1124,14 +1124,54 @@ private fun CadeApp(
                     Divider()
                     Text("Разрешения Android", style = MaterialTheme.typography.titleSmall)
                     Text("Каждое разрешение можно выдать отдельно. Cade не включает доступ без твоего действия.", style = MaterialTheme.typography.bodySmall)
-                    val permissionRows = listOf(
-                        Triple(Manifest.permission.POST_NOTIFICATIONS, "Уведомления", 7103),
-                        Triple(Manifest.permission.READ_CONTACTS, "Контакты", 7102),
-                        Triple(Manifest.permission.READ_CALENDAR, "Чтение календаря", 7101),
-                        Triple(Manifest.permission.WRITE_CALENDAR, "Запись в календарь", 7106),
-                        Triple(Manifest.permission.CALL_PHONE, "Телефонные вызовы", 7105),
-                        Triple(Manifest.permission.RECORD_AUDIO, "Микрофон", 7104)
-                    )
+                    val permissionRows = buildList {
+                        add(Triple(Manifest.permission.POST_NOTIFICATIONS, "Уведомления", 7103))
+                        add(Triple(Manifest.permission.READ_CONTACTS, "Контакты", 7102))
+                        add(Triple(Manifest.permission.READ_CALENDAR, "Чтение календаря", 7101))
+                        add(Triple(Manifest.permission.WRITE_CALENDAR, "Запись в календарь", 7106))
+                        add(Triple(Manifest.permission.CALL_PHONE, "Телефонные вызовы", 7105))
+                        add(Triple(Manifest.permission.RECORD_AUDIO, "Микрофон", 7104))
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                            add(Triple(Manifest.permission.BLUETOOTH_CONNECT, "Устройства поблизости (Bluetooth)", 7108))
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            val canWriteSettings = android.provider.Settings.System.canWrite(context)
+                            Text("Изменение системных настроек")
+                            Text(if (canWriteSettings) "Разрешено" else "Нужно специальное разрешение для управления яркостью",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (canWriteSettings) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = {
+                            if (!android.provider.Settings.System.canWrite(context)) {
+                                context.startActivity(Intent(
+                                    android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                    Uri.parse("package:${context.packageName}")
+                                ))
+                            }
+                        }) { Text(if (android.provider.Settings.System.canWrite(context)) "Готово" else "Разрешить") }
+                    }
+                    val fineLocationGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    val coarseLocationGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Геолокация")
+                            val locationState = when {
+                                fineLocationGranted -> "Разрешена точная геопозиция"
+                                coarseLocationGranted -> "Разрешена приблизительная геопозиция"
+                                else -> "Не разрешено"
+                            }
+                            Text(locationState, style = MaterialTheme.typography.bodySmall,
+                                color = if (coarseLocationGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(enabled = !coarseLocationGranted, onClick = {
+                            activity.requestPermissions(
+                                arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION),
+                                7107
+                            )
+                        }) { Text(if (coarseLocationGranted) "Готово" else "Разрешить") }
+                    }
                     permissionRows.forEach { (permission, label, requestCode) ->
                         val granted = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
                         Row(verticalAlignment = Alignment.CenterVertically) {
