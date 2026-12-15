@@ -5,11 +5,13 @@ Status: the native router contract, LiteRT-LM runtime adapter and local-first re
 ## Architecture
 
 1. Cade receives the user message.
-2. A lightweight keyword filter selects candidate skills, then a second filter selects only one or two concrete tools for the user's phrasing.
-3. LiteRT-LM runs FunctionGemma with compact schemas and a short system prompt. The 1024-token Mobile Actions context cannot fit every schema in a full skill.
-4. The local model returns structured function calls. Automatic tool execution in LiteRT-LM is disabled.
-5. Kotlin validates every tool name, asks for the existing native confirmation when needed, checks Android permissions and executes through LocalActionExecutor / AndroidToolRegistry.
-6. If the router hands off, returns no function, or cannot load the model, Cade falls back to the existing Gateway chat-completions path.
+2. A lightweight keyword filter selects candidate skills and one or two concrete tools.
+3. The Google Mobile Actions adapter limits this checkpoint to the five Cade actions mapped to its training functions: flashlight on/off, Wi-Fi settings, map search and calendar event creation. Cade-only tools are handed directly to Gateway until a Cade-specific fine-tune exists.
+4. Russian flashlight and Wi-Fi commands are normalized to the short English phrases used by the Mobile Actions task. Map commands are normalized to an English instruction while preserving the destination text. Calendar requests keep the original request and include the current local date and time in the expected ISO format.
+5. LiteRT-LM receives compact schemas matching the Mobile Actions function names, descriptions and parameter shapes. The 1024-token context cannot fit every function in a full Cade skill.
+6. The local model returns structured function calls. Automatic tool execution in LiteRT-LM is disabled.
+7. Cade maps Google's function names back to native tool names, validates every call, then executes through LocalActionExecutor / AndroidToolRegistry. Existing Android permissions and confirmations remain in force.
+8. If the router hands off, returns no function, or cannot load the model, Cade falls back to the existing Gateway chat-completions path.
 
 The router sees the latest user message only at this stage. Conversation-aware references, multi-step device-context collection and confidence calibration are future improvements.
 
@@ -64,7 +66,8 @@ Google also publishes a gated, task-fine-tuned Mobile Actions checkpoint in `lit
 - No model checkpoint is bundled or downloaded automatically.
 - The router currently processes the latest user message, not the full conversation context.
 - Candidate-skill and concrete-tool filtering are deterministic keyword prefilters; FunctionGemma selects arguments and confirms the tool call.
-- The Mobile Actions fine-tune is specialized for flashlight, Wi-Fi, map and calendar actions (plus contact creation/email sending, which Cade does not currently expose). Other Cade tools remain experimental until a Cade-specific dataset is trained.
+- The installed Mobile Actions fine-tune is only used for flashlight on/off, Wi-Fi settings, map search and calendar event creation. Google Mobile Actions also includes contact creation and email sending, but Cade does not expose those functions. Other Cade tools are handed to Gateway rather than sent to a model that was not trained for them.
+- Russian normalization is deterministic for flashlight and Wi-Fi. Map normalization removes common Russian navigation wording while preserving the destination. Calendar normalization is a prompt adapter, not a full Russian date parser; validate calendar calls on-device before relying on them.
 - CPU backend is the initial compatibility path. GPU/NPU delegate selection and device-specific benchmarking remain future work.
 - No dataset generation, SFT or LoRA is included in this stage.
 - A local runtime error falls back to Gateway rather than blocking normal chat.

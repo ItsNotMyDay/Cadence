@@ -61,7 +61,18 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
             )
         }
 
-        onStatus("Готовлю ${candidateTools.size} компактных описания инструментов…")
+        // This checkpoint is fine-tuned for Google's Mobile Actions API only.
+        // Do not ask it to invent calls for Cade-only tools that were absent from training.
+        val mobileActionTools = FunctionGemmaMobileActionsAdapter.supportedTools(candidateTools)
+        if (mobileActionTools.isEmpty()) {
+            onStatus("Это действие не входит в Mobile Actions — передаю запрос старшей модели…")
+            return@withLock LocalRouteDecision.HandoffToGateway(
+                reason = "The installed FunctionGemma checkpoint is trained for Google Mobile Actions, not this Cade-specific tool.",
+                requiresDeviceContext = false
+            )
+        }
+
+        onStatus("Готовлю ${mobileActionTools.size} компактных описания инструментов…")
         onStatus("Запускаю FunctionGemma на телефоне…")
         val activeEngine = try {
             ensureEngine(context, modelPath)
@@ -74,10 +85,13 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
             )
         }
 
-        onStatus("Подготавливаю компактные схемы выбранных действий…")
-        val tools = buildToolProviders(candidateTools)
+        onStatus("Подготавливаю схемы Google Mobile Actions…")
+        val tools = buildToolProviders(mobileActionTools)
+        val modelMessage = FunctionGemmaMobileActionsAdapter.toModelMessage(userMessage, mobileActionTools)
+        onStatus("Преобразую команду в формат Mobile Actions…")
         val systemPrompt = if ("create_calendar_event" in candidateTools) {
-            ROUTER_SYSTEM_PROMPT + "\\nCurrent local date and time: " + java.time.LocalDateTime.now().toString()
+            ROUTER_SYSTEM_PROMPT + "\nCurrent date and time given in YYYY-MM-DDTHH:MM:SS format: " +
+                java.time.LocalDateTime.now().withNano(0).toString()
         } else {
             ROUTER_SYSTEM_PROMPT
         }
@@ -96,7 +110,7 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
         try {
             onStatus("FunctionGemma анализирует команду…")
             val result = withContext(Dispatchers.IO) {
-                conversation.sendMessage(userMessage, maxOutputToken = MAX_ROUTE_TOKENS)
+                conversation.sendMessage(modelMessage, maxOutputToken = MAX_ROUTE_TOKENS)
             }
             if (result.toolCalls.isEmpty()) {
                 onStatus("Локальная модель не выбрала действие.")
@@ -204,19 +218,60 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
 
             val modelDescription: JSONObject
             when (internalName) {
-                "torch_on" -> modelDescription = functionDescription(modelName, "Turn on the phone flashlight.", JSONObject().put("type", "object").put("properties", JSONObject()))
-                "torch_off" -> modelDescription = functionDescription(modelName, "Turn off the phone flashlight.", JSONObject().put("type", "object").put("properties", JSONObject()))
-                "open_wifi_panel" -> modelDescription = functionDescription(modelName, "Open Android Wi-Fi settings.", JSONObject().put("type", "object").put("properties", JSONObject()))
-                "open_map" -> modelDescription = functionDescription(modelName, "Show a place on the map.", JSONObject()
-                    .put("type", "object")
-                    .put("properties", JSONObject().put("query", JSONObject().put("type", "string")))
-                    .put("required", org.json.JSONArray().put("query")))
-                "create_calendar_event" -> modelDescription = functionDescription(modelName, "Create a calendar event.", JSONObject()
-                    .put("type", "object")
-                    .put("properties", JSONObject()
-                        .put("title", JSONObject().put("type", "string"))
-                        .put("datetime", JSONObject().put("type", "string")))
-                    .put("required", org.json.JSONArray().put("title").put("datetime")))
+                "torch_on" -> modelDescription = functionDescription(
+                    modelName,
+                    "Turns the flashlight on",
+                    JSONObject().put("type", "object").put("properties", JSONObject())
+                )
+                "torch_off" -> modelDescription = functionDescription(
+                    modelName,
+                    "Turns the flashlight off",
+                    JSONObject().put("type", "object").put("properties", JSONObject())
+                )
+                "open_wifi_panel" -> modelDescription = functionDescription(
+                    modelName,
+                    "Opens the WiFi settings.",
+                    JSONObject().put("type", "object").put("properties", JSONObject())
+                )
+                "open_map" -> modelDescription = functionDescription(
+                    modelName,
+                    "Shows a location on the map.",
+                    JSONObject()
+                        .put("type", "object")
+                        .put(
+                            "properties",
+                            JSONObject().put(
+                                "query",
+                                JSONObject()
+                                    .put("type", "string")
+                                    .put("description", "The location to search for. May be the name of a place, a business, or an address.")
+                            )
+                        )
+                        .put("required", org.json.JSONArray().put("query"))
+                )
+                "create_calendar_event" -> modelDescription = functionDescription(
+                    modelName,
+                    "Creates a new calendar event.",
+                    JSONObject()
+                        .put("type", "object")
+                        .put(
+                            "properties",
+                            JSONObject()
+                                .put(
+                                    "datetime",
+                                    JSONObject()
+                                        .put("type", "string")
+                                        .put("description", "The date and time of the event in the format YYYY-MM-DDTHH:MM:SS.")
+                                )
+                                .put(
+                                    "title",
+                                    JSONObject()
+                                        .put("type", "string")
+                                        .put("description", "The title of the event.")
+                                )
+                        )
+                        .put("required", org.json.JSONArray().put("datetime").put("title"))
+                )
                 else -> {
                     val original = definitionsByName[internalName] ?: return@mapNotNull null
                     val schema = compactSchema(original.optJSONObject("parameters") ?: JSONObject().put("type", "object"))
@@ -262,9 +317,84 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
     }
 
     private const val ROUTER_SYSTEM_PROMPT = """
-You route short Android commands to the provided function.
-Understand Russian and English commands.
-Call the single best matching function. Do not answer in prose.
-Never invent function names or arguments. If no function matches, return no call.
+You are a model that can do function calling with the following functions.
+Call the function that best matches the request. Do not answer in prose.
+Use only the provided function names and parameter schemas.
 """
+}
+
+
+/**
+ * Compatibility adapter for Google's Mobile Actions FunctionGemma checkpoint.
+ *
+ * The published fine-tune is not a general Russian-language router. Keep its
+ * function surface and phrasing close to the training task, while Cade retains
+ * ownership of execution, permissions and confirmations.
+ */
+private object FunctionGemmaMobileActionsAdapter {
+    private val supportedInternalTools = setOf(
+        "torch_on",
+        "torch_off",
+        "open_wifi_panel",
+        "open_map",
+        "create_calendar_event"
+    )
+
+    fun supportedTools(candidateTools: Set<String>): Set<String> =
+        candidateTools.intersect(supportedInternalTools)
+
+    fun toModelMessage(userMessage: String, tools: Set<String>): String {
+        return when {
+            "torch_on" in tools -> "Turn on the flashlight."
+            "torch_off" in tools -> "Turn off the flashlight."
+            "open_wifi_panel" in tools -> "Open the WiFi settings."
+            "open_map" in tools -> {
+                val query = extractMapQuery(userMessage)
+                if (query.isBlank()) {
+                    "Show the requested location on the map."
+                } else {
+                    "Show $query on the map."
+                }
+            }
+            "create_calendar_event" in tools -> {
+                "Create a new calendar event from this Russian request: \"$userMessage\". " +
+                    "Keep the event title in Russian. Interpret relative dates using the current date and time " +
+                    "provided in the system instruction. Return datetime in YYYY-MM-DDTHH:MM:SS format."
+            }
+            else -> userMessage
+        }
+    }
+
+    /**
+     * Remove Russian navigation verbs and map-related filler, but preserve the
+     * destination itself (including its original spelling and language).
+     */
+    private fun extractMapQuery(message: String): String {
+        var query = message.trim()
+        val removablePhrases = listOf(
+            "как добраться",
+            "где находится",
+            "где расположена",
+            "покажи мне",
+            "покажите мне",
+            "открой мне",
+            "проложи маршрут",
+            "построй маршрут",
+            "найди ближайшую",
+            "найди ближайший",
+            "найди ближайшее",
+            "найди ближайшие"
+        )
+        removablePhrases.forEach { phrase ->
+            query = query.replace(Regex("(?iu)\\b" + Regex.escape(phrase) + "\\b"), " ")
+        }
+        query = query.replace(
+            Regex("(?iu)\\b(?:покажи|показать|покажите|открой|открыть|откройте|найди|найти|проложи|проложить|построй|построить|маршрут|карту|карта|на\u0020карте|на\u0020карту|по\u0020карте|мне|пожалуйста|ближайшую|ближайший|ближайшее|ближайшие)\\b"),
+            " "
+        )
+        query = query.replace(Regex("(?iu)^\\s*(?:до|к|ко|в|во|на|около|рядом\\s+с)\\s+"), "")
+        return query
+            .replace(Regex("\\s+"), " ")
+            .trim(' ', ',', ';', ':', '.', '!', '?', '«', '»', '"', '\'')
+    }
 }
