@@ -83,6 +83,8 @@ class CalendarCommandParserTest {
         assertNull(CalendarCommandParser.parse("Какие у меня встречи завтра?", now))
         assertFalse(CalendarCommandParser.isCreateIntent("Создай заметку о встрече завтра"))
         assertNull(CalendarCommandParser.parse("Создай заметку о встрече завтра", now))
+        assertFalse(CalendarCommandParser.isCreateIntent("Запиши заметку о встрече в календарь завтра"))
+        assertNull(CalendarCommandParser.parse("Запиши заметку о встрече в календарь завтра", now))
     }
 
     @Test
