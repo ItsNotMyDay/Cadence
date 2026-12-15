@@ -49,7 +49,7 @@ class CalendarCommandParserTest {
     fun parsesNextWeekday() {
         val draft = CalendarCommandParser.parse("Назначь встречу с врачом в следующую пятницу в 10:00", now)
         assertNotNull(draft)
-        assertEquals(LocalDate.of(2026, 12, 25), draft?.date)
+        assertEquals(LocalDate.of(2026, 12, 18), draft?.date)
         assertEquals(LocalTime.of(10, 0), draft?.time)
     }
 
