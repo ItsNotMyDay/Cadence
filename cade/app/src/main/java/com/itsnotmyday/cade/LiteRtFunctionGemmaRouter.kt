@@ -16,6 +16,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * On-device FunctionGemma router backed by LiteRT-LM.
@@ -64,10 +67,17 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
         }
 
         val tools = buildToolProviders(candidateSkills)
+        val currentDateTime = ZonedDateTime.now()
+        val temporalContext = currentDateTime.format(
+            DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm:ss z", Locale("ru"))
+        ) + "; часовой пояс: " + currentDateTime.zone.id
         val conversation = withContext(Dispatchers.IO) {
             activeEngine.createConversation(
                 ConversationConfig(
-                    systemInstruction = Contents.of(ROUTER_SYSTEM_PROMPT),
+                    systemInstruction = Contents.of(
+                        ROUTER_SYSTEM_PROMPT + "\\nТекущие дата и время телефона: " + temporalContext +
+                            ". Используй их для понимания относительных дат, например «сегодня» и «завтра»."
+                    ),
                     tools = tools,
                     samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.1),
                     automaticToolCalling = false,
