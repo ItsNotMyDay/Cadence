@@ -8,10 +8,12 @@ Status: the native router contract, LiteRT-LM runtime adapter and local-first re
 2. A lightweight keyword filter selects candidate skills and one or two concrete tools.
 3. The Google Mobile Actions adapter limits this checkpoint to the five Cade actions mapped to its training functions: flashlight on/off, Wi-Fi settings, map search and calendar event creation. Cade-only tools are handed directly to Gateway until a Cade-specific fine-tune exists.
 4. Russian flashlight and Wi-Fi commands are normalized to the short English phrases used by the Mobile Actions task. Map commands are normalized to an English instruction while preserving the destination text. Calendar requests keep the original request and include the current local date and time in the expected ISO format.
-5. LiteRT-LM receives compact schemas matching the Mobile Actions function names, descriptions and parameter shapes. The 1024-token context cannot fit every function in a full Cade skill.
-6. The local model returns structured function calls. Automatic tool execution in LiteRT-LM is disabled.
-7. Cade maps Google's function names back to native tool names, validates every call, then executes through LocalActionExecutor / AndroidToolRegistry. Existing Android permissions and confirmations remain in force.
-8. If the router hands off, returns no function, or cannot load the model, Cade falls back to the existing Gateway chat-completions path.
+5. LiteRT-LM receives compact schemas matching the Mobile Actions function names, descriptions, property order and parameter shapes.
+6. The system instruction is the exact FunctionGemma developer prompt. LiteRT-LM's FunctionGemma template renders it as a developer turn and appends the function declarations to that same turn.
+7. For an explicit single-action flashlight, Wi-Fi-settings or map request, Cade enables constrained decoding and sends `ToolChoice.Required`. The model must return one of the registered functions instead of answering in plain text. The flag is restored immediately after conversation creation.
+8. The local model returns structured function calls. Automatic tool execution in LiteRT-LM is disabled.
+9. Cade maps Google's function names back to native tool names, validates every call, then executes through LocalActionExecutor / AndroidToolRegistry. Existing Android permissions and confirmations remain in force.
+10. If the router hands off, returns no function for an unconstrained request, or cannot load the model, Cade falls back to the existing Gateway chat-completions path. If a required local call is missing, Cade returns a local retry message instead of silently forwarding that explicit action to Gateway.
 
 The router sees the latest user message only at this stage. Conversation-aware references, multi-step device-context collection and confidence calibration are future improvements.
 
@@ -43,7 +45,9 @@ Mixed handoff and Android calls are rejected. The current first iteration does n
 - Engine initialization is lazy and occurs off the UI thread, on the first eligible local request.
 - Engine stays loaded while local routing is enabled; it is released when routing is disabled, the model is replaced, the model is removed, or Cade's full data wipe runs.
 - Maximum route generation: 128 tokens.
+- Mobile Actions sampling follows the Google AI Edge Gallery defaults: topK 64, topP 0.95 and temperature 0.
 - The Mobile Actions Q8 artifact has a 1024-token context; do not send complete skill schemas or verbose system instructions.
+- FunctionGemma is required to call a tool only after Cade's deterministic filter finds exactly one explicit supported action. Calendar calls remain unconstrained until Russian date extraction is validated.
 - Native Android actions remain the single source of truth for permissions and execution.
 
 ## Model file format
