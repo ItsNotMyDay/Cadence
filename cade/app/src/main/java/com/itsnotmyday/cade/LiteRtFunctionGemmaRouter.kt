@@ -76,10 +76,15 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
 
         onStatus("Подготавливаю компактные схемы выбранных действий…")
         val tools = buildToolProviders(candidateTools)
+        val systemPrompt = if ("create_calendar_event" in candidateTools) {
+            ROUTER_SYSTEM_PROMPT + "\\nCurrent local date and time: " + java.time.LocalDateTime.now().toString()
+        } else {
+            ROUTER_SYSTEM_PROMPT
+        }
         val conversation = withContext(Dispatchers.IO) {
             activeEngine.createConversation(
                 ConversationConfig(
-                    systemInstruction = Contents.of(ROUTER_SYSTEM_PROMPT),
+                    systemInstruction = Contents.of(systemPrompt),
                     tools = tools,
                     samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.1),
                     automaticToolCalling = false,
