@@ -176,27 +176,36 @@ class CadeResponseService : Service() {
             if (!LocalModelStore.isInstalled(applicationContext)) {
                 error("Включён режим «Использовать только локальную модель», но локальная модель не установлена.")
             }
-            updateProgressStatus("Запускаю локальную модель на телефоне…")
-            LiteRtFunctionGemmaRouter.configure(applicationContext)
-            try {
-                LiteRtFunctionGemmaRouter.generateText(
-                    history = history,
-                    onStatus = { status -> updateProgressStatus(status) },
-                    onToolCall = { toolName -> updateProgressStatus(localActionProgress(toolName)) },
-                    confirmAction = { prompt -> confirmInNotification(prompt) },
-                    onDelta = { delta ->
-                        response.append(delta)
-                        prefs.edit()
-                            .putString(KEY_RESPONSE, response.toString())
-                            .putLong(KEY_UPDATED_AT, System.currentTimeMillis())
-                            .apply()
-                    }
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Throwable) {
-                val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
-                throw IllegalStateException("Локальная модель не смогла ответить: $detail", error)
+            val pendingCallChoice = AndroidToolRegistry.resolvePendingCallSelection(
+                applicationContext,
+                latestUserText
+            )
+            if (pendingCallChoice != null) {
+                updateProgressStatus("Обрабатываю выбранный номер…")
+                response.append(pendingCallChoice)
+            } else {
+                updateProgressStatus("Запускаю локальную модель на телефоне…")
+                LiteRtFunctionGemmaRouter.configure(applicationContext)
+                try {
+                    LiteRtFunctionGemmaRouter.generateText(
+                        history = history,
+                        onStatus = { status -> updateProgressStatus(status) },
+                        onToolCall = { toolName -> updateProgressStatus(localActionProgress(toolName)) },
+                        confirmAction = { prompt -> confirmInNotification(prompt) },
+                        onDelta = { delta ->
+                            response.append(delta)
+                            prefs.edit()
+                                .putString(KEY_RESPONSE, response.toString())
+                                .putLong(KEY_UPDATED_AT, System.currentTimeMillis())
+                                .apply()
+                        }
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+                    throw IllegalStateException("Локальная модель не смогла ответить: $detail", error)
+                }
             }
             localHandled = true
         } else if (!localRouterEnabled) {
