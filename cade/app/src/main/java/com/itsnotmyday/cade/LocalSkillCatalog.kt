@@ -79,8 +79,8 @@ object LocalSkillCatalog {
 
     /**
      * Lightweight candidate filtering before inference. It does not choose an
-     * action; FunctionGemma still selects the exact function and arguments.
-     * Unknown or conversational requests are handed to the Gateway directly.
+     * action; the active local model selects the exact function and arguments.
+     * Unknown or conversational requests remain ordinary local text generation.
      */
     fun selectCandidateSkills(userMessage: String): Set<String> {
         // Cheap prefilter only; FunctionGemma still chooses the exact tool and arguments.
@@ -124,10 +124,14 @@ object LocalSkillCatalog {
                 "какая громкость", "какая яркость", "сколько заряда"
             ).any { it in text }) selected += "device_status"
 
-        if (listOf(
+        val isSystemSettingsRequest = listOf(
+            "настройк", "разрешен", "wi-fi", "wifi", "вайфай", "блютуз", "bluetooth",
+            "яркост", "громк", "режим вибрации", "энергосбереж"
+        ).any { it in text }
+        if (!isSystemSettingsRequest && listOf(
                 "открой", "запусти", "зайди в", "перейди в", "включи приложение",
                 "открой приложение", "открой youtube", "открой камеру",
-                "сделай фото", "список приложений", "найди приложение"
+                "сделай фото", "сфотограф", "список приложений", "найди приложение"
             ).any { it in text }) selected += "media"
 
         return selected
