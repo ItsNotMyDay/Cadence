@@ -108,11 +108,9 @@ object LocalSkillCatalog {
                 "панель wi-fi"
             ).any { it in text }) selected += "device_control"
 
-        if (listOf(
+        if (MapQueryParser.isMapIntent(text) || listOf(
                 "где я", "мое местополож", "местонахожд", "геопозиц", "координат",
-                "найди меня", "где находится телефон", "на карте", "покажи на карте",
-                "маршрут", "навигац", "проложи", "как добраться", "куда идти",
-                "путь до", "найди ближайш", "открой карту", "покажи карту"
+                "найди меня", "где находится телефон", "навигац", "куда идти", "путь до"
             ).any { it in text }) selected += "navigation"
 
         if (listOf(
@@ -187,13 +185,12 @@ object LocalSkillCatalog {
         }
 
         if (selected.isEmpty() && "navigation" in skillIds) {
-            val showOnMap = Regex("(?iu)покаж[а-яё]*.*на карте").containsMatchIn(text)
+            val hasMapDestination = !MapQueryParser.extractQuery(userMessage).isNullOrBlank()
+            val explicitMapRequest = MapQueryParser.isMapIntent(text) &&
+                (hasMapDestination || MapQueryParser.isOpenMapAppRequest(userMessage))
             when {
                 hasAny(listOf("где я", "местополож", "геопозиц", "координат")) -> add("navigation", "get_location")
-                showOnMap || hasAny(listOf(
-                    "открой карту", "открыть карту", "проложи маршрут", "построй маршрут",
-                    "как добраться", "найди ближайш", "show on map", "open map", "directions to"
-                )) -> add("navigation", "open_map")
+                explicitMapRequest -> add("navigation", "open_map")
                 hasAny(listOf("найди", "поищи", "интернет", "сайт")) -> add("navigation", "search_web")
             }
         }
