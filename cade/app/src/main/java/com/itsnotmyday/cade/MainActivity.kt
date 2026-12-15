@@ -448,7 +448,8 @@ private fun CadeApp(
         }
         val calendarReadRequest = mentionsCalendarData && listOf(
             "покажи", "показать", "найди", "найти", "список", "какие", "что", "посмотреть",
-            "просмотр", "мои планы", "что запланировано", "на сегодня", "на завтра"
+            "просмотр", "мои планы", "что запланировано", "на сегодня", "на завтра",
+            "недел", "месяц", "когда"
         ).any { it in normalizedCallPrompt }
         val calendarAccessRequest = calendarRequest || calendarReadRequest
         val localToolPermissions = buildList {
@@ -489,7 +490,10 @@ private fun CadeApp(
             return@submit
         }
         val hasPendingNumberChoice = AndroidToolRegistry.hasPendingCallSelection(context)
-        val needPhonePermission = (explicitCall || hasPendingNumberChoice) &&
+        val cancelsPendingCall = normalizedCallPrompt in listOf(
+            "отмена", "отмени", "не надо", "не звони", "отбой", "cancel"
+        )
+        val needPhonePermission = (explicitCall || (hasPendingNumberChoice && !cancelsPendingCall)) &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED
         val needsContactRead = explicitContactSearch || (explicitCall && !hasDirectNumber)
         val needContactsPermission = needsContactRead &&
