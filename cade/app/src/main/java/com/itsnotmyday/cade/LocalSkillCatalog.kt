@@ -89,7 +89,7 @@ object LocalSkillCatalog {
 
         if (CalendarCommandParser.isCreateIntent(text) || listOf(
                 "замет", "запис", "сохрани", "сохран", "задач", "календар", "событи",
-                "встреч", "будильник", "разбуд", "проснись", "таймер", "напомин",
+                "встреч", "будильник", "разбуд", "проснись", "таймер", "timer", "напомин",
                 "запланир", "перенеси", "когда у меня", "мои планы", "план на завтра",
                 "добавь задачу", "создай замет"
             ).any { it in text }) selected += "organizer"
@@ -158,6 +158,12 @@ object LocalSkillCatalog {
             if (skill in skillIds && isAndroidTool(tool)) selected += tool
         }
         val hasAny: (List<String>) -> Boolean = { words -> words.any { it in text } }
+
+        // Timer setup is deterministic and should not be sent to the limited
+        // Mobile Actions checkpoint as an unsupported custom function.
+        if (skillIds == setOf("organizer") && TimerCommandParser.isSetIntent(userMessage)) {
+            return setOf("set_timer")
+        }
 
         if ("device_control" in skillIds) {
             val mentionsTorch = hasAny(listOf("фонар", "вспышк", "подсветку телефона", "фонарь телефона", "flashlight", "torch"))
