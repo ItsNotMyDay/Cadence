@@ -1373,6 +1373,32 @@ private fun CadeApp(
                             }
                         ) { Text("Скачать") }
                     }
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = LocalModelStore.isInstalled(context) && !localModelBusy && !busy,
+                        onClick = {
+                            scope.launch {
+                                localModelBusy = true
+                                try {
+                                    LiteRtFunctionGemmaRouter.release()
+                                    Toast.makeText(
+                                        context,
+                                        "Локальная модель выгружена из памяти. Файл сохранён.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } catch (error: Throwable) {
+                                    errorMessage = "Не удалось выгрузить модель из памяти: ${error.message ?: "ошибка"}"
+                                } finally {
+                                    localModelBusy = false
+                                }
+                            }
+                        }
+                    ) { Text("Выгрузить из памяти") }
+                    Text(
+                        "Освобождает оперативную память, но не удаляет файл модели. При следующем локальном запросе она загрузится снова.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Divider()
                     Text("Разрешения Android", style = MaterialTheme.typography.titleSmall)
                     val openAppSettings = {

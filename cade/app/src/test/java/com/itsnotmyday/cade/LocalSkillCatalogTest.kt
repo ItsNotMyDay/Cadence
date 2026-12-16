@@ -51,6 +51,50 @@ class LocalSkillCatalogTest {
     }
 
     @Test
+    fun timerRequestSelectsTheNativeTimerToolOnly() {
+        val message = "Поставь таймер на 5 минут"
+        val skills = LocalSkillCatalog.selectCandidateSkills(message)
+
+        assertEquals(setOf("organizer"), skills)
+        assertEquals(setOf("set_timer"), LocalSkillCatalog.selectCandidateToolNames(message, skills))
+    }
+
+    @Test
+    fun englishTimerRequestAlsoSelectsTheNativeTimerTool() {
+        val message = "Set a timer for 5 minutes"
+        val skills = LocalSkillCatalog.selectCandidateSkills(message)
+
+        assertTrue("organizer" in skills)
+        assertEquals(setOf("set_timer"), LocalSkillCatalog.selectCandidateToolNames(message, skills))
+    }
+
+    @Test
+    fun noteDeletionExposesLookupAndDeleteTools() {
+        val message = "Удали заметку про покупки"
+        val skills = LocalSkillCatalog.selectCandidateSkills(message)
+        val tools = LocalSkillCatalog.selectCandidateToolNames(message, skills)
+
+        assertTrue("organizer" in skills)
+        assertEquals(setOf("search_notes", "delete_note"), tools)
+    }
+
+    @Test
+    fun reminderListExposesOnlyListTool() {
+        val message = "Покажи мои напоминания"
+        val skills = LocalSkillCatalog.selectCandidateSkills(message)
+
+        assertEquals(setOf("list_reminders"), LocalSkillCatalog.selectCandidateToolNames(message, skills))
+    }
+
+    @Test
+    fun taskCompletionExposesLookupAndCompletionTools() {
+        val message = "Отметь задачу как выполненную"
+        val skills = LocalSkillCatalog.selectCandidateSkills(message)
+
+        assertEquals(setOf("list_tasks", "complete_task"), LocalSkillCatalog.selectCandidateToolNames(message, skills))
+    }
+
+    @Test
     fun deviceStatusQuestionsExposeReadOnlyTools() {
         val flashlightSkills = LocalSkillCatalog.selectCandidateSkills("Проверь, включён ли фонарик")
         assertTrue("torch_status" in LocalSkillCatalog.toolNamesFor(flashlightSkills))

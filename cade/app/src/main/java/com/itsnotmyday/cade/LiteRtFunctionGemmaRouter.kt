@@ -64,6 +64,22 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
             ?: error("Локальный режим пока поддерживает только текстовые сообщения. Обработка изображений ещё не подключена.")
         if (userMessage.isBlank()) error("Пустое сообщение нельзя передать локальной модели.")
 
+        // FunctionGemma's Mobile Actions checkpoint does not know Cade's custom
+        // timer API. Parse an explicit timer request and call Android directly.
+        if (TimerCommandParser.isSetIntent(userMessage)) {
+            val arguments = TimerCommandParser.parseArguments(userMessage)
+            if (arguments == null) {
+                val question = "На сколько поставить таймер? Например: «на 5 минут» или «на 1 час 30 минут»."
+                onDelta(question)
+                return@withLock question
+            }
+            onStatus("Запускаю системный таймер…")
+            onToolCall("set_timer")
+            val result = LocalActionExecutor.execute(context, "set_timer", arguments, confirmAction)
+            onDelta(result)
+            return@withLock result
+        }
+
         val previousMessages = history.take(latestUserIndex).mapNotNull { turn ->
             val text = turn.content as? String ?: return@mapNotNull null
             if (text.isBlank()) return@mapNotNull null
@@ -89,8 +105,11 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
             .takeLast(3)
             .joinToString("\n")
         val enabledSkills = LocalSkillCatalog.selectCandidateSkills(skillContext)
-        val allowedToolNames = LocalSkillCatalog.toolNamesFor(enabledSkills)
-        val localTools = buildLocalChatToolProviders(enabledSkills)
+        val candidateToolNames = LocalSkillCatalog.selectCandidateToolNames(skillContext, enabledSkills)
+        // Keep the tool surface as small as possible for the on-device model.
+        // Fall back to the full selected skill only when no specific action matched.
+        val allowedToolNames = candidateToolNames.ifEmpty { LocalSkillCatalog.toolNamesFor(enabledSkills) }
+        val localTools = buildLocalChatToolProviders(enabledSkills, allowedToolNames)
 
         val systemPrompt = buildString {
             append("Ты Cade — локальный ИИ-помощник, работающий непосредственно на Android-телефоне. ")
@@ -203,6 +222,16 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
         val candidateSkills = LocalSkillCatalog.selectCandidateSkills(userMessage)
             .intersect(availableSkills)
         val candidateTools = LocalSkillCatalog.selectCandidateToolNames(userMessage, candidateSkills)
+        if ("set_timer" in candidateTools) {
+            val arguments = TimerCommandParser.parseArguments(userMessage)
+                ?: return@withLock LocalRouteDecision.Clarify(
+                    "На сколько поставить таймер? Например: «на 5 минут» или «на 1 час 30 минут»."
+                )
+            onStatus("Запускаю системный таймер…")
+            return@withLock LocalRouteDecision.ExecuteLocal(
+                listOf(LocalToolCall("set_timer", arguments))
+            )
+        }
         if (candidateTools.isEmpty()) {
             onStatus("Подходящего локального инструмента не нашёл — передаю запрос старшей модели…")
             return@withLock LocalRouteDecision.HandoffToGateway(
@@ -430,8 +459,11 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
      * request context. Unlike the FunctionGemma adapter below, this keeps Cade's
      * own function names and argument schemas unchanged.
      */
-    private fun buildLocalChatToolProviders(skillIds: Set<String>): List<com.google.ai.edge.litertlm.ToolProvider> {
-        if (skillIds.isEmpty()) return emptyList()
+    private fun buildLocalChatToolProviders(
+        skillIds: Set<String>,
+        selectedToolNames: Set<String>
+    ): List<com.google.ai.edge.litertlm.ToolProvider> {
+        if (skillIds.isEmpty() || selectedToolNames.isEmpty()) return emptyList()
         val definitions = LocalSkillCatalog.definitionsForSkills(
             skillIds = skillIds,
             includeGatewayHandoff = false
@@ -439,6 +471,7 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
         return (0 until definitions.length()).mapNotNull { index ->
             val function = definitions.optJSONObject(index)?.optJSONObject("function") ?: return@mapNotNull null
             val name = function.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            if (name !in selectedToolNames) return@mapNotNull null
             val description = functionDescription(
                 name = name,
                 description = function.optString("description"),

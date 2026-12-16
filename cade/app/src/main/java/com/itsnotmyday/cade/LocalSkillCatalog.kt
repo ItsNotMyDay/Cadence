@@ -89,7 +89,7 @@ object LocalSkillCatalog {
 
         if (CalendarCommandParser.isCreateIntent(text) || listOf(
                 "замет", "запис", "сохрани", "сохран", "задач", "календар", "событи",
-                "встреч", "будильник", "разбуд", "проснись", "таймер", "напомин",
+                "встреч", "будильник", "разбуд", "проснись", "таймер", "timer", "напомин",
                 "запланир", "перенеси", "когда у меня", "мои планы", "план на завтра",
                 "добавь задачу", "создай замет"
             ).any { it in text }) selected += "organizer"
@@ -158,6 +158,12 @@ object LocalSkillCatalog {
             if (skill in skillIds && isAndroidTool(tool)) selected += tool
         }
         val hasAny: (List<String>) -> Boolean = { words -> words.any { it in text } }
+
+        // Timer setup is deterministic and should not be sent to the limited
+        // Mobile Actions checkpoint as an unsupported custom function.
+        if (skillIds == setOf("organizer") && TimerCommandParser.isSetIntent(userMessage)) {
+            return setOf("set_timer")
+        }
 
         if ("device_control" in skillIds) {
             val mentionsTorch = hasAny(listOf("фонар", "вспышк", "подсветку телефона", "фонарь телефона", "flashlight", "torch"))
@@ -230,12 +236,72 @@ object LocalSkillCatalog {
 
         if (selected.isEmpty() && "organizer" in skillIds) {
             when {
-                hasAny(listOf("таймер")) -> add("organizer", "set_timer")
-                hasAny(listOf("будильник", "разбуд", "проснись")) -> add("organizer", "set_alarm")
-                hasAny(listOf("напомин")) -> add("organizer", "schedule_reminder")
-                CalendarCommandParser.parse(userMessage) != null -> add("organizer", "create_calendar_event")
-                hasAny(listOf("задач")) -> add("organizer", "create_task")
-                hasAny(listOf("замет", "запис", "сохрани")) -> add("organizer", "save_note")
+                hasAny(listOf("таймер", "timer")) && TimerCommandParser.isSetIntent(userMessage) ->
+                    add("organizer", "set_timer")
+
+                hasAny(listOf("будильник", "разбуд", "проснись")) -> when {
+                    hasAny(listOf("покажи", "список", "какие", "мои")) -> add("organizer", "show_alarms")
+                    hasAny(listOf("измени", "перенеси", "обнови")) -> add("organizer", "update_alarm")
+                    hasAny(listOf("удали", "отмени", "выключи")) -> add("organizer", "delete_alarm")
+                    else -> add("organizer", "set_alarm")
+                }
+
+                hasAny(listOf("напомин")) -> when {
+                    hasAny(listOf("покажи", "список", "мои", "какие")) -> add("organizer", "list_reminders")
+                    hasAny(listOf("отмени", "удали", "сними")) -> {
+                        add("organizer", "list_reminders")
+                        add("organizer", "cancel_reminder")
+                    }
+                    hasAny(listOf("измени", "перенеси", "обнови")) -> {
+                        add("organizer", "list_reminders")
+                        add("organizer", "update_reminder")
+                    }
+                    else -> add("organizer", "schedule_reminder")
+                }
+
+                CalendarCommandParser.parse(userMessage) != null ->
+                    add("organizer", "create_calendar_event")
+
+                hasAny(listOf("календар", "событи", "встреч")) -> when {
+                    hasAny(listOf("удали", "отмени")) -> {
+                        add("organizer", "search_calendar_events")
+                        add("organizer", "delete_calendar_event")
+                    }
+                    hasAny(listOf("измени", "перенеси", "обнови")) -> {
+                        add("organizer", "search_calendar_events")
+                        add("organizer", "update_calendar_event")
+                    }
+                    hasAny(listOf("найди", "поиск", "ищи")) -> add("organizer", "search_calendar_events")
+                    hasAny(listOf("открой", "запусти")) -> add("organizer", "open_calendar")
+                    else -> add("organizer", "list_calendar_events")
+                }
+
+                hasAny(listOf("задач")) -> when {
+                    hasAny(listOf("покажи", "список", "мои", "какие")) -> add("organizer", "list_tasks")
+                    hasAny(listOf("выполни", "заверши", "готово", "отметь")) -> {
+                        add("organizer", "list_tasks")
+                        add("organizer", "complete_task")
+                    }
+                    hasAny(listOf("удали", "убери")) -> {
+                        add("organizer", "list_tasks")
+                        add("organizer", "delete_task")
+                    }
+                    else -> add("organizer", "create_task")
+                }
+
+                hasAny(listOf("замет", "запис", "сохрани")) -> when {
+                    hasAny(listOf("найди", "поиск", "ищи")) -> add("organizer", "search_notes")
+                    hasAny(listOf("покажи", "список", "мои", "какие")) -> add("organizer", "list_notes")
+                    hasAny(listOf("удали", "убери")) -> {
+                        add("organizer", "search_notes")
+                        add("organizer", "delete_note")
+                    }
+                    hasAny(listOf("измени", "редактируй", "обнови")) -> {
+                        add("organizer", "search_notes")
+                        add("organizer", "update_note")
+                    }
+                    else -> add("organizer", "save_note")
+                }
             }
         }
 
