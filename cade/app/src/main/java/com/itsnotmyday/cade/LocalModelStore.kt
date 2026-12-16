@@ -54,6 +54,10 @@ object LocalModelStore {
         require(displayName.substringBefore('?').endsWith(".litertlm", ignoreCase = true)) {
             "Нужен готовый файл модели с расширением .litertlm. Исходный .safetensors нельзя открыть напрямую."
         }
+        val normalizedName = displayName.substringBefore('?').lowercase()
+        require(!normalizedName.endsWith("-gpu.litertlm") && !normalizedName.endsWith("_gpu.litertlm")) {
+            "Это GPU-вариант модели, а Cade сейчас использует CPU backend. Для Gemma 4 E2B импортируй файл gemma-4-E2B-it.litertlm без суффикса -gpu."
+        }
         val directory = modelDirectory(context)
         val target = modelFile(context)
         val temp = File(directory, "$MODEL_FILE_NAME.importing")
