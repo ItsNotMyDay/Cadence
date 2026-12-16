@@ -241,7 +241,7 @@ object LocalSkillCatalog {
 
                 hasAny(listOf("будильник", "разбуд", "проснись")) -> when {
                     hasAny(listOf("покажи", "список", "какие", "мои")) -> add("organizer", "show_alarms")
-                    hasAny(listOf("измени", "измени", "перенеси", "обнови")) -> add("organizer", "update_alarm")
+                    hasAny(listOf("измени", "перенеси", "обнови")) -> add("organizer", "update_alarm")
                     hasAny(listOf("удали", "отмени", "выключи")) -> add("organizer", "delete_alarm")
                     else -> add("organizer", "set_alarm")
                 }
