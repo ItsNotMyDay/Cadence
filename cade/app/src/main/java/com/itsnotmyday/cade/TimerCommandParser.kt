@@ -21,11 +21,11 @@ internal object TimerCommandParser {
     )
 
     private val durationPart = Regex(
-        """(?iu)(\\d+(?:[.,]\\d+)?|полтора|полторы|одиннадцать|двенадцать|тринадцать|четырнадцать|пятнадцать|шестнадцать|семнадцать|восемнадцать|девятнадцать|двадцать|тридцать|сорок|пятьдесят|шестьдесят|один|одна|одну|одно|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять)\\s*(час(?:а|ов)?|ч\\.?|h(?:ours?|rs?)?|мин(?:ут(?:а|ы|у)?)?\\.?|м\\.?|m(?:in(?:ute)?s?)?|сек(?:унд(?:а|ы|у)?)?\\.?|с\\.?|s(?:ec(?:ond)?s?)?)(?=\\s|[,.;!?]|$)"""
+        """(?iu)(\d+(?:[.,]\d+)?|полтора|полторы|одиннадцать|двенадцать|тринадцать|четырнадцать|пятнадцать|шестнадцать|семнадцать|восемнадцать|девятнадцать|двадцать|тридцать|сорок|пятьдесят|шестьдесят|один|одна|одну|одно|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять)\s*(час(?:а|ов)?|ч\.?|h(?:ours?|rs?)?|мин(?:ут(?:а|ы|у)?)?\.?|м\.?|m(?:in(?:ute)?s?)?|сек(?:унд(?:а|ы|у)?)?\.?|с\.?|s(?:ec(?:ond)?s?)?)(?=\s|[,.;!?]|$)"""
     )
-    private val clockDuration = Regex("""(?<!\\d)(\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?!\\d)""")
+    private val clockDuration = Regex("""(?<!\d)(\d{1,2}):(\d{2})(?::(\d{2}))?(?!\d)""")
     private val startVerb = Regex(
-        """(?iu)\\b(?:постав\\w*|установ\\w*|запуст\\w*|завед\\w*|включ\\w*|созда\\w*|начни|start|set)\\b"""
+        """(?iu)\b(?:постав\w*|установ\w*|запуст\w*|завед\w*|включ\w*|созда\w*|начни|start|set)\b"""
     )
     private val cancelOrStatus = listOf(
         "отмен", "удал", "выключ", "останов", "стоп", "сколько осталось",
@@ -34,7 +34,7 @@ internal object TimerCommandParser {
 
     fun isSetIntent(userMessage: String): Boolean {
         val text = normalize(userMessage)
-        if (!Regex("""(?iu)\\b(?:таймер|timer)\\b""").containsMatchIn(text)) return false
+        if (!Regex("""(?iu)\b(?:таймер|timer)\b""").containsMatchIn(text)) return false
         if (cancelOrStatus.any { it in text }) return false
         return startVerb.containsMatchIn(text) || parseSeconds(text) != null
     }
@@ -56,7 +56,7 @@ internal object TimerCommandParser {
             return seconds.takeIf { it in 1L..86_400L }?.toInt()
         }
 
-        var totalSeconds = if (Regex("""(?iu)\\bполчаса\\b""").containsMatchIn(text)) 1_800.0 else 0.0
+        var totalSeconds = if (Regex("""(?iu)\bполчаса\b""").containsMatchIn(text)) 1_800.0 else 0.0
         var foundQuantity = totalSeconds > 0.0
 
         for (match in durationPart.findAll(text)) {
@@ -75,9 +75,9 @@ internal object TimerCommandParser {
 
         if (!foundQuantity) {
             totalSeconds = when {
-                Regex("""(?iu)\\bчас(?:а|ов)?\\b""").containsMatchIn(text) -> 3_600.0
-                Regex("""(?iu)\\bминут\\w*\\b""").containsMatchIn(text) -> 60.0
-                Regex("""(?iu)\\bсекунд\\w*\\b""").containsMatchIn(text) -> 1.0
+                Regex("""(?iu)\bчас(?:а|ов)?\b""").containsMatchIn(text) -> 3_600.0
+                Regex("""(?iu)\bминут\w*\b""").containsMatchIn(text) -> 60.0
+                Regex("""(?iu)\bсекунд\w*\b""").containsMatchIn(text) -> 1.0
                 else -> return null
             }
         }
@@ -87,5 +87,5 @@ internal object TimerCommandParser {
     }
 
     private fun normalize(value: String): String =
-        value.lowercase(Locale.ROOT).replace('ё', 'е').replace(Regex("""\\s+"""), " ").trim()
+        value.lowercase(Locale.ROOT).replace('ё', 'е').replace(Regex("""\s+"""), " ").trim()
 }
