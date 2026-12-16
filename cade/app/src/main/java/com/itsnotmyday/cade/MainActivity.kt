@@ -1309,6 +1309,11 @@ private fun CadeApp(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (LocalModelStore.isInstalled(context)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text(
+                        "Cade использует CPU backend. Для Gemma 4 E2B выбирай gemma-4-E2B-it.litertlm — не файл с суффиксом -gpu.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Локальная маршрутизация", modifier = Modifier.weight(1f))
                         Switch(
@@ -1359,7 +1364,7 @@ private fun CadeApp(
                                     context.startActivity(
                                         Intent(
                                             Intent.ACTION_VIEW,
-                                            Uri.parse("https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm")
+                                            Uri.parse("https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/blob/main/gemma-4-E2B-it.litertlm")
                                         )
                                     )
                                 }.onFailure {
