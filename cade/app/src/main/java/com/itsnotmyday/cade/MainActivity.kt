@@ -1310,7 +1310,7 @@ private fun CadeApp(
                         color = if (LocalModelStore.isInstalled(context)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "Cade использует CPU backend. Для Gemma 4 E2B выбирай gemma-4-E2B-it.litertlm — не файл с суффиксом -gpu.",
+                        "Cade использует Android LiteRT-LM с CPU backend. Для Gemma 4 E4B выбирай gemma-4-E4B-it.litertlm — не варианты -web или -gpu.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1364,7 +1364,7 @@ private fun CadeApp(
                                     context.startActivity(
                                         Intent(
                                             Intent.ACTION_VIEW,
-                                            Uri.parse("https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/blob/main/gemma-4-E2B-it.litertlm")
+                                            Uri.parse("https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/blob/main/gemma-4-E4B-it.litertlm")
                                         )
                                     )
                                 }.onFailure {
