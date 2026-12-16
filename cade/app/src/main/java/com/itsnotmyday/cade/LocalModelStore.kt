@@ -32,6 +32,11 @@ object LocalModelStore {
         return normalizedName.endsWith("-gpu.litertlm") || normalizedName.endsWith("_gpu.litertlm")
     }
 
+    internal fun isWebArtifact(displayName: String): Boolean {
+        val normalizedName = displayName.substringBefore('?').lowercase()
+        return normalizedName.endsWith("-web.litertlm") || normalizedName.endsWith("_web.litertlm")
+    }
+
     fun modelSizeBytes(context: Context): Long =
         modelFile(context).takeIf { it.isFile }?.length() ?: 0L
 
@@ -60,7 +65,10 @@ object LocalModelStore {
             "Нужен готовый файл модели с расширением .litertlm. Исходный .safetensors нельзя открыть напрямую."
         }
         require(!isGpuArtifact(displayName)) {
-            "Это GPU-вариант модели, а Cade сейчас использует CPU backend. Для Gemma 4 E2B импортируй файл gemma-4-E2B-it.litertlm без суффикса -gpu."
+            "Это GPU-вариант модели, а Cade сейчас использует CPU backend. Для Gemma 4 импортируй обычный файл без суффикса -gpu: gemma-4-E2B-it.litertlm или gemma-4-E4B-it.litertlm."
+        }
+        require(!isWebArtifact(displayName)) {
+            "Это web-вариант модели для браузерного LiteRT-LM.js/WebGPU. Cade использует Android LiteRT-LM с CPU backend. Для Gemma 4 E4B импортируй gemma-4-E4B-it.litertlm без суффиксов -web и -gpu."
         }
         val directory = modelDirectory(context)
         val target = modelFile(context)
