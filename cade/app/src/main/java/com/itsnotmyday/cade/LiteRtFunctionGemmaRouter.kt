@@ -415,7 +415,7 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
                     detail.contains("tf_lite_prefill_decode not found in the model", ignoreCase = true)
                 ) {
                     throw IllegalStateException(
-                        "LiteRT-LM не нашёл CPU decoder в этом файле. Вероятно, импортирован аппаратный GPU-вариант. Для Cade выбери gemma-4-E2B-it.litertlm без суффикса -gpu.",
+                        "LiteRT-LM не нашёл CPU decoder в этом файле. Возможно, выбран платформенный вариант: -web предназначен для браузерного WebGPU, а -gpu — для GPU backend. Cade использует Android CPU backend. Для Gemma 4 выбери обычный файл без этих суффиксов, например gemma-4-E4B-it.litertlm.",
                         error
                     )
                 }
