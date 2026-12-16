@@ -410,6 +410,15 @@ object LiteRtFunctionGemmaRouter : LocalIntentRouter {
                 loadedModelPath = modelPath
             } catch (error: Throwable) {
                 runCatching { if (newEngine.isInitialized()) newEngine.close() }
+                val detail = error.message.orEmpty()
+                if (detail.contains("tf_lite_prefill_decode not found", ignoreCase = true) ||
+                    detail.contains("tf_lite_prefill_decode not found in the model", ignoreCase = true)
+                ) {
+                    throw IllegalStateException(
+                        "LiteRT-LM не нашёл CPU decoder в этом файле. Вероятно, импортирован аппаратный GPU-вариант. Для Cade выбери gemma-4-E2B-it.litertlm без суффикса -gpu.",
+                        error
+                    )
+                }
                 throw error
             }
         }
