@@ -1,45 +1,124 @@
 # Cadence
 
-Cadence is a self-hosted personal productivity assistant and task planner. It combines AI-assisted goal decomposition, capacity-aware daily planning and a native Android assistant connected to an LLM running on your own computer.
+**Cadence** — локально разворачиваемая система персонального планирования с ИИ. Она помогает превратить большую цель — например, разработку приложения, изучение технологии или подготовку проекта — в понятную последовательность задач и реалистичный план работы на каждый день.
 
-## Repository layout
+В репозитории находятся два связанных, но самостоятельных продукта:
 
-- `backend/` — FastAPI, SQLite, authentication, planning API and LLM integration.
-- `mobile/` — React Native + Expo client for Android and iOS.
-- `cade/` — standalone native Android assistant built with Kotlin and Jetpack Compose.
-- `cade-gateway/` — authenticated network bridge from Cade on the phone to the LLM service on the computer.
-- `contracts/` — OpenAPI contracts and request/response examples.
-- `docs/` — architecture, database, API and engineering decisions.
-- `scripts/` — development and maintenance helpers for Windows and Linux.
+- **Cadence** — планировщик проектов и задач: сервер, мобильный клиент, ИИ-декомпозиция целей и автоматическое распределение задач по дням.
+- **Cade** — отдельный нативный Android-ассистент. Он общается с языковой моделью на вашем компьютере через сетевой шлюз, умеет выполнять поддерживаемые действия на телефоне и может работать с импортированной локальной моделью.
 
-## Local AI connection
+Проект рассчитан на самостоятельный запуск: серверная часть и языковая модель могут работать на вашем компьютере, а телефон подключается к ним через локальную сеть или VPN.
 
-The Android client connects to Cade Gateway on the computer. Gateway forwards requests to the OpenAI-compatible LLM API running locally on that same computer. By default, the upstream LLM endpoint is `http://127.0.0.1:8080/v1`.
+## Что умеет Cadence
 
-Gateway listens on `0.0.0.0:8765`, meaning it accepts connections through all IPv4 network interfaces. **Do not enter `0.0.0.0` in the phone app.** In Cade, use the computer's actual reachable IP address on the network path shared with the phone. This can be:
+- **Разбивать большие цели на задачи.** Вы описываете проект, а ИИ предлагает иерархию задач и подзадач. Результат сохраняется как черновик: сначала его можно проверить и отредактировать, и только после вашего подтверждения задачи добавляются в проект.
+- **Учитывать зависимости.** Для задач можно задавать связи-предшественники, сроки, приоритеты и оценку продолжительности.
+- **Составлять план на несколько дней.** Планировщик распределяет доступные задачи с учётом рабочих дней, дневной нагрузки, оценок времени, приоритетов, сроков, зависимостей и временного резерва.
+- **Пересчитывать план.** При повторной генерации завершённые и уже выполняемые задачи сохраняются как зафиксированные элементы, а запланированная часть периода может быть рассчитана заново.
+- **Работать с телефона.** Мобильный клиент позволяет входить в систему, просматривать план, создавать проекты и управлять задачами.
 
-- an address assigned by a VPN such as Tailscale, NetBird or another mesh VPN;
-- the computer's LAN/Wi-Fi address;
-- another routed IP address that the phone can reach.
+ИИ используется для подготовки структуры проекта. Распределение задач по дням выполняет отдельный алгоритм планирования, а не языковая модель: при одинаковых исходных данных он формирует предсказуемый результат.
 
-The API URL has this form:
+## Что умеет Cade
+
+Cade — самостоятельное Android-приложение на Kotlin и Jetpack Compose. Это не тот же экран мобильного планировщика Cadence, а отдельный помощник с собственным чатом и набором Android-инструментов.
+
+В зависимости от выбранной модели, выданных разрешений и подтверждения пользователя Cade поддерживает:
+
+- заметки, локальные задачи и напоминания;
+- работу с календарём, системными будильниками и таймерами;
+- поиск контактов и инициирование звонков;
+- управление отдельными настройками и функциями устройства;
+- поиск мест на карте, веб-поиск, запуск приложений и камеры;
+- голосовой ввод и озвучивание ответов.
+
+Cade может отправлять запросы на языковую модель, запущенную на компьютере, через **Cade Gateway**. Также предусмотрен режим общения с импортированной моделью на самом устройстве. В режиме «Использовать только локальную модель» запросы не отправляются через Gateway.
+
+Android сохраняет контроль над защищёнными операциями: доступ к контактам, календарю, геолокации и другим возможностям требует системных разрешений, а отдельные действия — явного подтверждения.
+
+## Как устроен проект
+
+В репозитории есть два независимых пути работы с ИИ:
+
+1. Мобильный клиент Cadence обращается к API планировщика. Сервер хранит проекты и задачи и при необходимости отправляет запросы локальному LLM-серверу.
+2. Приложение Cade обращается к Cade Gateway. Шлюз проверяет токен доступа и передаёт запрос локальному LLM API на компьютере. Поддерживаемые действия с телефоном выполняются средствами Android.
+
+Упрощённая схема:
 
 ```text
-http://<computer-ip>:8765/v1
+Планировщик Cadence
+Мобильный клиент (React Native / Expo)
+                 │
+                 ▼
+        Cadence Backend (FastAPI)
+           │             │
+           ▼             ▼
+        SQLite      Локальный LLM API
+                    (OpenAI-совместимый)
+
+Android-ассистент Cade
+      │                │
+      ▼                ▼
+Android-инструменты  Cade Gateway
+                        │
+                        ▼
+                 Локальный LLM API
+                 на компьютере
 ```
 
-The Gateway API requires its own Bearer token. Strata/the LLM service remains on the computer's loopback interface and is not exposed directly to the phone. Plain HTTP does not encrypt traffic; use a trusted network or VPN, restrict inbound firewall access to trusted client addresses, and do not expose the Gateway port to the public internet.
+## Подключение локальной модели
 
-See [Cade Gateway setup](cade-gateway/README.md) for Windows setup, firewall and connection details.
+Для Cadence Backend и Cade Gateway по умолчанию используется OpenAI-совместимый API по адресу:
 
-## Backend quick start
+```text
+http://127.0.0.1:8080/v1
+```
 
-See [backend/README.md](backend/README.md) for Windows setup, database migrations, first-user creation and local development commands.
+Порт и адрес можно изменить в конфигурации соответствующего компонента.
 
-## Mobile quick start
+### Подключение Cade с телефона
 
-See [mobile/README.md](mobile/README.md) for Expo setup, Android Emulator and physical-phone connection instructions.
+Cade Gateway запускается на компьютере и слушает адрес `0.0.0.0:8765`. Это адрес привязки сервера ко всем IPv4-интерфейсам компьютера, а **не адрес, который нужно вводить в приложении**.
 
-## Cade Android client
+В настройках Cade укажите реальный IP компьютера, доступный с телефона:
 
-The native Cade client locks the interface to portrait orientation. Model requests continue in an Android foreground service after the user leaves the app; an ongoing notification shows that a response is being generated, and a completion notification appears when it finishes. Sensitive tool actions still require explicit confirmation through notification actions. Alarm and timer tools pass requests to the system Clock app with `EXTRA_SKIP_UI`, asking it to set them without opening an intermediate setup screen; support depends on the Clock app installed on the device.
+- адрес компьютера в VPN, например Tailscale или NetBird;
+- адрес компьютера в локальной сети Wi-Fi/Ethernet;
+- другой маршрутизируемый адрес, по которому телефон может подключиться к компьютеру.
+
+Формат адреса:
+
+```text
+http://<IP-адрес-компьютера>:8765/v1
+```
+
+Для доступа используется отдельный Bearer-токен Cade Gateway из файла `.env`. Не вводите `0.0.0.0` в приложении и не подключайте телефон напрямую к порту LLM-сервера.
+
+**Безопасность:** обычный HTTP не шифрует трафик и токен. Используйте доверенную локальную сеть или VPN, ограничьте входящие подключения к порту 8765 правилами брандмауэра и не открывайте Gateway или LLM API в публичный интернет.
+
+Подробная инструкция: [настройка Cade Gateway](cade-gateway/README.md).
+
+## Структура репозитория
+
+| Каталог | Назначение |
+|---|---|
+| `backend/` | Сервер Cadence на FastAPI: API, авторизация, база данных, управление проектами и задачами, интеграция с LLM и фоновый ИИ-обработчик. |
+| `mobile/` | Мобильный клиент Cadence на React Native, Expo и TypeScript для Android и iOS. |
+| `cade/` | Отдельный нативный Android-ассистент на Kotlin и Jetpack Compose. |
+| `cade-gateway/` | Защищённый сетевой шлюз между Cade на телефоне и LLM API на компьютере. |
+| `contracts/` | Контракты OpenAPI и примеры запросов и ответов. |
+| `docs/` | Документация по архитектуре, базе данных, API и техническим решениям. |
+| `scripts/` | Вспомогательные скрипты для разработки и обслуживания проекта в Windows и Linux. |
+
+## Быстрый старт и документация
+
+Каждый компонент устанавливается и запускается отдельно. Перед запуском ознакомьтесь с инструкцией в соответствующем каталоге:
+
+- [Cadence Backend](backend/README.md) — установка серверной части, настройка базы данных, создание первого пользователя и запуск API с ИИ-обработчиком.
+- [Мобильный клиент Cadence](mobile/README.md) — установка зависимостей, запуск через Expo, подключение эмулятора или физического телефона.
+- [Android-ассистент Cade](cade/README.md) — возможности приложения, локальная модель, инструменты Android, голосовой режим, память и разрешения.
+- [Cade Gateway](cade-gateway/README.md) — установка шлюза, настройка токена, подключение через LAN или VPN и правила брандмауэра.
+- [Локальная маршрутизация FunctionGemma](docs/FUNCTIONGEMMA_ROUTER.md) — устройство локального маршрутизатора действий Cade.
+- [Настройка локальной модели FunctionGemma](docs/FUNCTIONGEMMA_RUNTIME.md) — требования к модели и её установка на Android.
+
+Cadence и Cade развиваются независимо: для работы с планировщиком нужен Cadence Backend и мобильный клиент, а для использования Android-ассистента с моделью на компьютере — Cade и Cade Gateway.
